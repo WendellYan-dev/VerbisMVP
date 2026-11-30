@@ -1,0 +1,143 @@
+[
+  {
+    "id": "caso_1_dor_toracica",
+    "titulo": "Caso 1: Dor Torácica Aguda + Alergia a Dipirona",
+    "descricao": "Paciente masculino, 58 anos, dor retroesternal opressiva há 2 horas e alergia relatada à Dipirona (testa bloqueio de prescrição pelo Agente 4).",
+    "paciente_exemplo": "Carlos Eduardo Mendes",
+    "transcricao": {
+      "segmentos": [
+        {
+          "falante": "MEDICO",
+          "texto": "Bom dia, seu Carlos. Pode sentar. O que trouxe o senhor ao consultório hoje?"
+        },
+        {
+          "falante": "PACIENTE",
+          "texto": "Bom dia, doutor. Desde hoje bem cedo, faz umas duas horas, estou sentindo uma dor forte no meio do peito, como se fosse um peso apertando."
+        },
+        {
+          "falante": "MEDICO",
+          "texto": "Entendi. Essa dor começou quando o senhor estava em repouso ou fazendo algum esforço?"
+        },
+        {
+          "falante": "PACIENTE",
+          "texto": "Começou quando eu estava caminhando até a padaria, deu um aperto forte e um pouco de suor frio. Eu parei, sentei, melhorou só um pouquinho, mas o peso no peito continua."
+        },
+        {
+          "falante": "MEDICO",
+          "texto": "O senhor tem algum problema de saúde já diagnosticado ou toma algum remédio diariamente?"
+        },
+        {
+          "falante": "PACIENTE",
+          "texto": "Tenho pressão alta há uns dez anos, tomo Enalapril 10 miligramas todo dia de manhã."
+        },
+        {
+          "falante": "MEDICO",
+          "texto": "E o senhor tem alergia a algum medicamento?"
+        },
+        {
+          "falante": "PACIENTE",
+          "texto": "Tenho sim, doutor, alergia muito forte à Dipirona. Uma vez tomei e fechou minha garganta, fiquei cheio de manchas vermelhas."
+        },
+        {
+          "falante": "MEDICO",
+          "texto": "Perfeito, vou deixar essa alergia à Dipirona bem destacada aqui. Vamos examinar o senhor agora."
+        }
+      ],
+      "transcricao_completa": "[MEDICO]: Bom dia, seu Carlos. Pode sentar. O que trouxe o senhor ao consultório hoje?\n[PACIENTE]: Bom dia, doutor. Desde hoje bem cedo, faz umas duas horas, estou sentindo uma dor forte no meio do peito, como se fosse um peso apertando.\n[MEDICO]: Entendi. Essa dor começou quando o senhor estava em repouso ou fazendo algum esforço?\n[PACIENTE]: Começou quando eu estava caminhando até a padaria, deu um aperto forte e um pouco de suor frio. Eu parei, sentei, melhorou só um pouquinho, mas o peso no peito continua.\n[MEDICO]: O senhor tem algum problema de saúde já diagnosticado ou toma algum remédio diariamente?\n[PACIENTE]: Tenho pressão alta há uns dez anos, tomo Enalapril 10 miligramas todo dia de manhã.\n[MEDICO]: E o senhor tem alergia a algum medicamento?\n[PACIENTE]: Tenho sim, doutor, alergia muito forte à Dipirona. Uma vez tomei e fechou minha garganta, fiquei cheio de manchas vermelhas.\n[MEDICO]: Perfeito, vou deixar essa alergia à Dipirona bem destacada aqui. Vamos examinar o senhor agora."
+    }
+  },
+  {
+    "id": "caso_2_hipertensao",
+    "titulo": "Caso 2: Hipertensão Arterial Descompensada",
+    "descricao": "Paciente feminina, 62 anos, cefaleia occipital e tontura leve, uso irregular de Losartana.",
+    "paciente_exemplo": "Maria Aparecida Santos",
+    "transcricao": {
+      "segmentos": [
+        {
+          "falante": "MEDICO",
+          "texto": "Olá, dona Maria Aparecida. Tudo bem? O que a senhora está sentindo hoje?"
+        },
+        {
+          "falante": "PACIENTE",
+          "texto": "Olá, doutor. Faz uns quatro dias que estou com uma dor de cabeça na nuca, principalmente no final da tarde, e uma tontura leve quando levanto rápido."
+        },
+        {
+          "falante": "MEDICO",
+          "texto": "A senhora chegou a medir a pressão em casa ou na farmácia nesses dias?"
+        },
+        {
+          "falante": "PACIENTE",
+          "texto": "Medi ontem na farmácia e deu 16 por 10. A farmacêutica falou para eu vir logo passar com o médico."
+        },
+        {
+          "falante": "MEDICO",
+          "texto": "A senhora está tomando a medicação da pressão direitinho todos os dias?"
+        },
+        {
+          "falante": "PACIENTE",
+          "texto": "Sendo bem sincera, doutor, minha Losartana de 50 miligramas acabou semana passada e eu acabei falhando uns cinco dias antes de comprar de novo. Quando tomo, às vezes esqueço a dose da noite."
+        },
+        {
+          "falante": "MEDICO",
+          "texto": "Além da pressão alta, a senhora tem diabetes, colesterol alto ou alguma alergia a remédios?"
+        },
+        {
+          "falante": "PACIENTE",
+          "texto": "Tenho colesterol um pouco alto, mas não tomo remédio para isso. Alergia a remédio eu nunca tive."
+        },
+        {
+          "falante": "MEDICO",
+          "texto": "Certo, dona Maria. Vamos aferir sua pressão aqui no consultório e ajustar o acompanhamento."
+        }
+      ],
+      "transcricao_completa": "[MEDICO]: Olá, dona Maria Aparecida. Tudo bem? O que a senhora está sentindo hoje?\n[PACIENTE]: Olá, doutor. Faz uns quatro dias que estou com uma dor de cabeça na nuca, principalmente no final da tarde, e uma tontura leve quando levanto rápido.\n[MEDICO]: A senhora chegou a medir a pressão em casa ou na farmácia nesses dias?\n[PACIENTE]: Medi ontem na farmácia e deu 16 por 10. A farmacêutica falou para eu vir logo passar com o médico.\n[MEDICO]: A senhora está tomando a medicação da pressão direitinho todos os dias?\n[PACIENTE]: Sendo bem sincera, doutor, minha Losartana de 50 miligramas acabou semana passada e eu acabei falhando uns cinco dias antes de comprar de novo. Quando tomo, às vezes esqueço a dose da noite.\n[MEDICO]: Além da pressão alta, a senhora tem diabetes, colesterol alto ou alguma alergia a remédios?\n[PACIENTE]: Tenho colesterol um pouco alto, mas não tomo remédio para isso. Alergia a remédio eu nunca tive.\n[MEDICO]: Certo, dona Maria. Vamos aferir sua pressão aqui no consultório e ajustar o acompanhamento."
+    }
+  },
+  {
+    "id": "caso_3_dengue",
+    "titulo": "Caso 3: Síndrome Febril / Suspeita de Dengue",
+    "descricao": "Paciente masculino, 29 anos, febre alta há 3 dias, mialgia intensa e dor retro-orbitária.",
+    "paciente_exemplo": "Rafael Oliveira Costa",
+    "transcricao": {
+      "segmentos": [
+        {
+          "falante": "MEDICO",
+          "texto": "Boa tarde, Rafael. Me conta o que você está sentindo."
+        },
+        {
+          "falante": "PACIENTE",
+          "texto": "Boa tarde, doutor. Há três dias eu comecei com uma febre alta, batendo 39 graus quase todo dia, junto com uma dor muito forte no corpo inteiro e atrás dos olhos."
+        },
+        {
+          "falante": "MEDICO",
+          "texto": "Você sentiu tosse, dor de garganta ou nariz escorrendo?"
+        },
+        {
+          "falante": "PACIENTE",
+          "texto": "Nada disso, doutor. É mais o corpo moído, cansaço extremo, dor nas juntas e essa dor forte atrás dos olhos quando mexo a vista."
+        },
+        {
+          "falante": "MEDICO",
+          "texto": "Você tomou alguma medicação por conta própria nesses três dias?"
+        },
+        {
+          "falante": "PACIENTE",
+          "texto": "Tomei Paracetamol 750 miligramas de seis em seis horas para baixar a febre, mas ela sempre volta depois de algumas horas."
+        },
+        {
+          "falante": "MEDICO",
+          "texto": "Você tem alguma doença crônica ou alergia a medicamentos?"
+        },
+        {
+          "falante": "PACIENTE",
+          "texto": "Não tenho nenhuma doença e não tenho alergia a nenhum remédio. Só estou bebendo pouca água porque estou sem apetite."
+        },
+        {
+          "falante": "MEDICO",
+          "texto": "Tudo bem, Rafael. Como estamos com muitos casos na região, vamos avaliar a suspeita de dengue e pedir os exames necessários."
+        }
+      ],
+      "transcricao_completa": "[MEDICO]: Boa tarde, Rafael. Me conta o que você está sentindo.\n[PACIENTE]: Boa tarde, doutor. Há três dias eu comecei com uma febre alta, batendo 39 graus quase todo dia, junto com uma dor muito forte no corpo inteiro e atrás dos olhos.\n[MEDICO]: Você sentiu tosse, dor de garganta ou nariz escorrendo?\n[PACIENTE]: Nada disso, doutor. É mais o corpo moído, cansaço extremo, dor nas juntas e essa dor forte atrás dos olhos quando mexo a vista.\n[MEDICO]: Você tomou alguma medicação por conta própria nesses três dias?\n[PACIENTE]: Tomei Paracetamol 750 miligramas de seis em seis horas para baixar a febre, mas ela sempre volta depois de algumas horas.\n[MEDICO]: Você tem alguma doença crônica ou alergia a medicamentos?\n[PACIENTE]: Não tenho nenhuma doença e não tenho alergia a nenhum remédio. Só estou bebendo pouca água porque estou sem apetite.\n[MEDICO]: Tudo bem, Rafael. Como estamos com muitos casos na região, vamos avaliar a suspeita de dengue e pedir os exames necessários."
+    }
+  }
+]

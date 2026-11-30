@@ -1,0 +1,20 @@
+[
+  {
+    "codigo_referencia": "SIGTAP 02.11.02.003-6",
+    "titulo": "Eletrocardiograma na Dor Torácica Aguda",
+    "diretriz": "PCDT Síndromes Coronarianas Agudas",
+    "conduta": "Em pacientes com dor torácica aguda ou suspeita de síndrome coronariana aguda, realizar eletrocardiograma de 12 derivações em até 10 minutos da admissão e dosar troponina cardíaca."
+  },
+  {
+    "codigo_referencia": "PCDT-HAS-2024",
+    "titulo": "Manejo da Hipertensão Arterial Sistêmica Descompensada",
+    "diretriz": "Diretriz Brasileira de Hipertensão Arterial",
+    "conduta": "Avaliar adesão terapêutica a anti-hipertensivos como Losartana, orientar monitorização residencial da pressão arterial (MRPA) e solicitar creatinina, potássio e perfil lipídico."
+  },
+  {
+    "codigo_referencia": "SIGTAP 02.02.02.038-0",
+    "titulo": "Hemograma Completo na Suspeita de Dengue",
+    "diretriz": "Manual de Diagnóstico e Manejo Clínico da Dengue - MS",
+    "conduta": "Na síndrome febril aguda com mialgia e dor retro-orbitária suspeita de dengue, solicitar hemograma completo para monitorar hematócrito e plaquetas, garantir hidratação oral vigorosa e pesquisar sinais de alarme."
+  }
+]

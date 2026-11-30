@@ -7,11 +7,11 @@
   - **Escopo:** Criar `.env.example` (configurado para `localhost:8000`, `localhost:5173` e `sqlite:///./verbis.db`), `.gitignore`, diretórios `backend/app/data/raw/{pcdt,sigtap,tuss,roi_ans,nice}` com `.gitkeep`, `backend/requirements.txt`, `config.py`, `database.py`, `models.py`, `schemas.py` (conforme Spec 02), `main.py` (com CORS local e `GET /health`) e `backend/tests/test_health.py`.
   - **Verificação:** `cd backend && pytest tests/test_health.py -v`
 
-- [ ] **TASK 02 — Ingestão das Bases Baixadas & Busca FTS5**
+- [x] **TASK 02 — Ingestão das Bases Baixadas & Busca FTS5**
   - **Escopo:** Implementar `backend/app/scripts/ingestar_bases.py` (varrendo `raw/` para `.pdf`, `.csv`, `.json`, `.txt` e populando SQLite FTS5 `indice_clinico.db`), `backend/app/services/rag_service.py`, `backend/app/data/consultas_simuladas.json` (3 casos clínicos) e `backend/tests/test_rag.py` (usando fixture temporária).
   - **Verificação:** `cd backend && pytest tests/test_rag.py -v`
 
-- [ ] **TASK 03 — Pipeline de Áudio (Groq) & Agente 1 Extrator (Gemini)**
+- [x] **TASK 03 — Pipeline de Áudio (Groq) & Agente 1 Extrator (Gemini)**
   - **Escopo:** Implementar `transcricao_service.py` e `agente1_extrator.py` (conforme Spec 03) + testes unitários com mocks em `backend/tests/test_agente1.py` validando que campos ausentes retornam `"Não informado na consulta"` sem alucinação.
   - **Verificação:** `cd backend && pytest tests/test_agente1.py -v`
 
