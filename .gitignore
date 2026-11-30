@@ -1,0 +1,25 @@
+# Ambiente e segredos
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Bancos de dados locais
+*.db
+*.sqlite3
+
+# Frontend
+node_modules/
+frontend/dist/
+
+# Sistema Operacional
+.DS_Store
+
+# Bases clínicas brutas (arquivos grandes locais, mantendo .gitkeep)
+backend/app/data/raw/**/*
+!backend/app/data/raw/*/
+!backend/app/data/raw/**/.gitkeep
