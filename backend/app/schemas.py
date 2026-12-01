@@ -68,6 +68,14 @@ class SimulacaoResumo(BaseModel):
     paciente_exemplo: str
 
 
+class ConsultaResumoItem(BaseModel):
+    uuid: str
+    paciente_nome: str
+    status: Literal["AGUARDANDO_REVISAO", "APROVADA"]
+    queixa_principal: str
+    criado_em: datetime
+
+
 class ProcessarSimulacaoRequest(BaseModel):
     paciente_nome: str
     paciente_whatsapp: str

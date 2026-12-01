@@ -46,7 +46,11 @@ def obter_groq_client(groq_client: Any = None) -> Any:
         return groq_client
     if not settings.GROQ_API_KEY.strip():
         raise RuntimeError("GROQ_API_KEY não configurada no arquivo .env.")
-    return Groq(api_key=settings.GROQ_API_KEY)
+    return Groq(
+        api_key=settings.GROQ_API_KEY,
+        max_retries=0,
+        timeout=30.0,
+    )
 
 
 def _modelo_groq_elegivel(modelo: str) -> bool:

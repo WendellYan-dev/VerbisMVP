@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -10,6 +10,7 @@ from app.schemas import (
     AnamneseEstruturada,
     AprovacaoMedicaRequest,
     ConsultaProcessadaResponse,
+    ConsultaResumoItem,
     DocumentoPaciente,
     DocumentoPacientePublicoResponse,
     PerguntaSugerida,
@@ -22,6 +23,7 @@ from app.schemas import (
 from app.services.orquestrador_service import (
     CasoSimuladoNaoEncontradoError,
     ResultadoPipelineClinico,
+    complementar_consulta_audio,
     listar_simulacoes,
     processar_consulta_audio,
     processar_consulta_simulacao,
@@ -36,6 +38,20 @@ def _garantir_utc(dt: datetime | None) -> datetime | None:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
+
+
+def _combinar_itens_unicos(itens_primarios: list[str], itens_manuais: list[str]) -> list[str]:
+    combinados: list[str] = []
+    vistos: set[str] = set()
+    for item in [*itens_primarios, *itens_manuais]:
+        limpo = (item or "").strip()
+        if not limpo:
+            continue
+        chave = limpo.lower()
+        if chave not in vistos:
+            vistos.add(chave)
+            combinados.append(limpo)
+    return combinados
 
 
 def _consulta_db_para_response(consulta: ConsultaDB) -> ConsultaProcessadaResponse:
@@ -91,7 +107,8 @@ def _persistir_consulta(
             item.model_dump() for item in resultado.perguntas_sugeridas
         ],
         sugestoes_aprovadas_json=[
-            item.model_dump() for item in resultado.sugestoes_aprovadas
+            item.model_copy(update={"aceito": False}).model_dump()
+            for item in resultado.sugestoes_aprovadas
         ],
         sugestoes_bloqueadas_json=[
             item.model_dump() for item in resultado.sugestoes_bloqueadas
@@ -103,6 +120,35 @@ def _persistir_consulta(
     db.commit()
     db.refresh(consulta)
     return consulta
+
+
+@router.get("", response_model=list[ConsultaResumoItem])
+def listar_consultas(
+    limite: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+) -> list[ConsultaResumoItem]:
+    consultas = (
+        db.query(ConsultaDB)
+        .order_by(ConsultaDB.criado_em.desc(), ConsultaDB.id.desc())
+        .limit(limite)
+        .all()
+    )
+    resumos: list[ConsultaResumoItem] = []
+    for consulta in consultas:
+        anamnese_dict = (
+            consulta.anamnese_json if isinstance(consulta.anamnese_json, dict) else {}
+        )
+        queixa = str(anamnese_dict.get("queixa_principal") or "").strip()
+        resumos.append(
+            ConsultaResumoItem(
+                uuid=consulta.uuid,
+                paciente_nome=consulta.paciente_nome,
+                status=consulta.status,
+                queixa_principal=queixa,
+                criado_em=_garantir_utc(consulta.criado_em),
+            )
+        )
+    return resumos
 
 
 @router.get("/simulacoes", response_model=list[SimulacaoResumo])
@@ -202,6 +248,97 @@ async def processar_simulacao(
     return _consulta_db_para_response(consulta)
 
 
+@router.post(
+    "/{consulta_uuid}/complementar-audio",
+    response_model=ConsultaProcessadaResponse,
+)
+async def complementar_audio(
+    consulta_uuid: str,
+    audio: UploadFile = File(...),
+    db: Session = Depends(get_db),
+) -> ConsultaProcessadaResponse:
+    consulta = (
+        db.query(ConsultaDB).filter(ConsultaDB.uuid == consulta_uuid).first()
+    )
+    if consulta is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Consulta não encontrada.",
+        )
+
+    audio_bytes = await audio.read()
+    if not audio_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Arquivo de áudio complementar vazio.",
+        )
+
+    transcricao_anterior = TranscricaoDiarizada.model_validate(
+        consulta.transcricao_json
+    )
+    filename = audio.filename or "complemento.webm"
+    try:
+        resultado = await complementar_consulta_audio(
+            transcricao_anterior=transcricao_anterior,
+            audio_bytes=audio_bytes,
+            filename=filename,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    consulta.transcricao_json = resultado.transcricao.model_dump()
+    consulta.anamnese_json = resultado.anamnese.model_dump()
+    consulta.perguntas_sugeridas_json = [
+        item.model_dump() for item in resultado.perguntas_sugeridas
+    ]
+    consulta.sugestoes_aprovadas_json = [
+        item.model_copy(update={"aceito": False}).model_dump()
+        for item in resultado.sugestoes_aprovadas
+    ]
+    consulta.sugestoes_bloqueadas_json = [
+        item.model_dump() for item in resultado.sugestoes_bloqueadas
+    ]
+    consulta.documento_paciente_json = resultado.documento_paciente.model_dump()
+    consulta.status = "AGUARDANDO_REVISAO"
+
+    db.commit()
+    db.refresh(consulta)
+    return _consulta_db_para_response(consulta)
+
+
+@router.patch(
+    "/{consulta_uuid}/rascunho",
+    response_model=ConsultaProcessadaResponse,
+)
+def salvar_rascunho_consulta(
+    consulta_uuid: str,
+    payload: AprovacaoMedicaRequest,
+    db: Session = Depends(get_db),
+) -> ConsultaProcessadaResponse:
+    consulta = (
+        db.query(ConsultaDB).filter(ConsultaDB.uuid == consulta_uuid).first()
+    )
+    if consulta is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Consulta não encontrada.",
+        )
+
+    consulta.anamnese_json = payload.anamnese.model_dump()
+    consulta.sugestoes_aprovadas_json = [
+        item.model_dump() for item in payload.sugestoes_aprovadas
+    ]
+    consulta.documento_paciente_json = payload.documento_paciente.model_dump()
+    consulta.status = "AGUARDANDO_REVISAO"
+
+    db.commit()
+    db.refresh(consulta)
+    return _consulta_db_para_response(consulta)
+
+
 @router.get(
     "/{consulta_uuid}/documento-paciente",
     response_model=DocumentoPacientePublicoResponse,
@@ -282,11 +419,33 @@ def aprovar_consulta(
             detail="Consulta não encontrada.",
         )
 
+    sugestoes_aceitas = [
+        item for item in payload.sugestoes_aprovadas if item.aceito
+    ]
+
+    exames_aceitos = [
+        item.nome for item in sugestoes_aceitas if item.tipo == "EXAME"
+    ]
+    medicamentos_aceitos = [
+        item.nome for item in sugestoes_aceitas if item.tipo == "MEDICAMENTO"
+    ]
+
+    documento_sincronizado = DocumentoPaciente(
+        resumo_clinico=payload.documento_paciente.resumo_clinico,
+        orientacoes_paciente=payload.documento_paciente.orientacoes_paciente,
+        exames_solicitados=_combinar_itens_unicos(
+            exames_aceitos, payload.documento_paciente.exames_solicitados
+        ),
+        prescricao_aprovada=_combinar_itens_unicos(
+            medicamentos_aceitos, payload.documento_paciente.prescricao_aprovada
+        ),
+    )
+
     consulta.anamnese_json = payload.anamnese.model_dump()
     consulta.sugestoes_aprovadas_json = [
-        item.model_dump() for item in payload.sugestoes_aprovadas
+        item.model_dump() for item in sugestoes_aceitas
     ]
-    consulta.documento_paciente_json = payload.documento_paciente.model_dump()
+    consulta.documento_paciente_json = documento_sincronizado.model_dump()
     consulta.status = "APROVADA"
     consulta.expira_em = datetime.now(timezone.utc) + timedelta(days=7)
 

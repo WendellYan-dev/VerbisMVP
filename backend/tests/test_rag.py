@@ -1,10 +1,15 @@
 import json
 import shutil
+import sqlite3
 from pathlib import Path
 
 from app.schemas import TranscricaoDiarizada
 from app.scripts.ingestar_bases import ingestar_diretorio
-from app.services.rag_service import buscar_evidencias
+from app.services.rag_service import (
+    _montar_query_fts5,
+    buscar_evidencias,
+    expandir_termos_clinicos,
+)
 
 TESTS_DIR = Path(__file__).resolve().parent
 FIXTURE_PROTOCOLO = TESTS_DIR / "fixtures" / "protocolo_teste.json"
@@ -81,3 +86,57 @@ def test_consultas_simuladas_json_valido() -> None:
         ids_encontrados.add(caso["id"])
 
     assert ids_encontrados == ids_esperados
+
+
+def test_busca_balanceada_por_fonte_e_expansao_semantica(tmp_path: Path) -> None:
+    expandidos = expandir_termos_clinicos(["dor apertada no peito"])
+    assert "toracica" in expandidos
+    assert "coronariana" in expandidos
+    assert "eletrocardiograma" in expandidos
+    assert "troponina" in expandidos
+
+    query = _montar_query_fts5(["Estou com dor no peito desde ontem à noite"])
+    assert " OR " in query
+    assert '"desde"' not in query
+    assert '"ontem"' not in query
+
+    db_path = tmp_path / "indice_balanceado.db"
+    conn = sqlite3.connect(str(db_path))
+    try:
+        conn.execute(
+            "CREATE VIRTUAL TABLE documentos_fts USING fts5(fonte, arquivo, referencia, conteudo);"
+        )
+        # 20 linhas de SIGTAP para simular volume desproporcional
+        for idx in range(1, 21):
+            conn.execute(
+                "INSERT INTO documentos_fts VALUES (?, ?, ?, ?)",
+                (
+                    "SIGTAP",
+                    "sigtap.xlsx",
+                    f"Mapeamento ativos - 4010{idx:04d}",
+                    f"Código TUSS: 4010{idx:04d} | Termo TUSS: Eletrocardiograma e troponina exame {idx}",
+                ),
+            )
+        # 4 linhas de PCDT
+        for idx in range(1, 5):
+            conn.execute(
+                "INSERT INTO documentos_fts VALUES (?, ?, ?, ?)",
+                (
+                    "PCDT",
+                    "pcdt.xlsx",
+                    f"Linha {idx}",
+                    f"Formato: PCDT | Diretriz: Síndrome Coronariana {idx} | Conduta toracica e cardiovascular",
+                ),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+    evidencias = buscar_evidencias(
+        ["dor no peito"], limite=8, db_path=db_path
+    )
+    assert len(evidencias) == 8
+    fontes_pcdt = [ev for ev in evidencias if ev.fonte == "PCDT"]
+    fontes_codigos = [ev for ev in evidencias if ev.fonte != "PCDT"]
+    assert len(fontes_pcdt) == 4
+    assert len(fontes_codigos) == 4

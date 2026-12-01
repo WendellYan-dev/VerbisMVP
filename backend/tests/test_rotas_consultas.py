@@ -288,7 +288,7 @@ def test_processar_simulacao_executa_agentes_em_paralelo_e_salva_consulta(
     assert dados["expira_em"] is not None
     assert len(dados["perguntas_sugeridas"]) == 1
 
-    # Agente 4 real: aprova ECG com lastro e bloqueia Dipirona por alergia
+    # Agente 4 real: aprova ECG com lastro (mas nasce aceito=False) e bloqueia Dipirona por alergia
     assert len(dados["sugestoes_aprovadas"]) == 1
     assert dados["sugestoes_aprovadas"][0]["id"] == "sug-1"
     assert (
@@ -296,14 +296,14 @@ def test_processar_simulacao_executa_agentes_em_paralelo_e_salva_consulta(
         == "Eletrocardiograma de 12 derivações"
     )
     assert dados["sugestoes_aprovadas"][0]["status_auditoria"] == "VERIFICADO"
+    assert dados["sugestoes_aprovadas"][0]["aceito"] is False
 
     assert len(dados["sugestoes_bloqueadas"]) == 1
     assert dados["sugestoes_bloqueadas"][0]["item_original"] == "Dipirona sódica 500mg"
     assert "Dipirona" in dados["sugestoes_bloqueadas"][0]["motivo_bloqueio"]
 
-    assert dados["documento_paciente"]["exames_solicitados"] == [
-        "Eletrocardiograma de 12 derivações"
-    ]
+    # Princípio "A IA sugere, quem decide é o médico": rascunho inicia vazio
+    assert dados["documento_paciente"]["exames_solicitados"] == []
     assert dados["documento_paciente"]["prescricao_aprovada"] == []
 
     consulta_uuid = dados["uuid"]
@@ -409,14 +409,21 @@ def test_aprovacao_medica_e_acesso_documento_paciente(
         == 404
     )
 
-    # Aprovação médica (Human-in-the-Loop) com edição de resumo e orientações
+    # Aprovação médica (Human-in-the-Loop): marca ECG como aceito=True e mantém item rejeitado fora
+    sugestao_ecg_aceita = {**consulta["sugestoes_aprovadas"][0], "aceito": True}
+    sugestao_rejeitada = {
+        **consulta["sugestoes_aprovadas"][0],
+        "id": "sug-2",
+        "nome": "Exame Recusado Pelo Médico",
+        "aceito": False,
+    }
     payload_aprovacao = {
         "anamnese": consulta["anamnese"],
-        "sugestoes_aprovadas": consulta["sugestoes_aprovadas"],
+        "sugestoes_aprovadas": [sugestao_ecg_aceita, sugestao_rejeitada],
         "documento_paciente": {
             "resumo_clinico": "Atendimento revisado pelo médico por dor torácica aguda.",
             "orientacoes_paciente": "Realizar ECG hoje e evitar Dipirona.",
-            "exames_solicitados": ["Eletrocardiograma de 12 derivações"],
+            "exames_solicitados": ["Troponina I (manual)"],
             "prescricao_aprovada": ["Paracetamol 500mg se dor"],
         },
     }
@@ -427,6 +434,12 @@ def test_aprovacao_medica_e_acesso_documento_paciente(
     assert resp_aprov.status_code == 200
     dados_aprov = resp_aprov.json()
     assert dados_aprov["status"] == "APROVADA"
+    assert len(dados_aprov["sugestoes_aprovadas"]) == 1
+    assert dados_aprov["sugestoes_aprovadas"][0]["aceito"] is True
+    assert dados_aprov["documento_paciente"]["exames_solicitados"] == [
+        "Eletrocardiograma de 12 derivações",
+        "Troponina I (manual)",
+    ]
     assert dados_aprov["documento_paciente"]["prescricao_aprovada"] == [
         "Paracetamol 500mg se dor"
     ]
@@ -458,3 +471,109 @@ def test_aprovacao_medica_e_acesso_documento_paciente(
         f"/api/consultas/{consulta_uuid}/documento-paciente"
     )
     assert resp_expirado.status_code == 410
+
+
+def test_listar_consultas_rascunho_e_complementar_audio(
+    test_client_e_session: tuple[TestClient, sessionmaker[Session]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _ = test_client_e_session
+    _configurar_mocks_pipeline(monkeypatch)
+
+    resp1 = client.post(
+        "/api/consultas/processar-simulacao",
+        json={
+            "paciente_nome": "Paciente Um",
+            "paciente_whatsapp": "5511911111111",
+            "consentimento_lgpd": True,
+            "caso_id": "caso_1_dor_toracica",
+        },
+    )
+    resp2 = client.post(
+        "/api/consultas/processar-simulacao",
+        json={
+            "paciente_nome": "Paciente Dois",
+            "paciente_whatsapp": "5511922222222",
+            "consentimento_lgpd": True,
+            "caso_id": "caso_2_hipertensao",
+        },
+    )
+    assert resp1.status_code == 201
+    assert resp2.status_code == 201
+    c1 = resp1.json()
+    c2 = resp2.json()
+
+    # GET /api/consultas retorna histórico em ordem decrescente
+    resp_lista = client.get("/api/consultas")
+    assert resp_lista.status_code == 200
+    lista = resp_lista.json()
+    assert len(lista) == 2
+    assert lista[0]["uuid"] == c2["uuid"]
+    assert lista[0]["paciente_nome"] == "Paciente Dois"
+    assert lista[0]["status"] == "AGUARDANDO_REVISAO"
+    assert lista[0]["queixa_principal"] == "Dor forte no peito há 2 horas"
+    assert lista[1]["uuid"] == c1["uuid"]
+
+    # PATCH /api/consultas/{uuid}/rascunho salva edições mantendo AGUARDANDO_REVISAO
+    anamnese_editada = {**c1["anamnese"], "habitos": "Tabagista 1 maço/dia"}
+    sugestao_marcada = [{**c1["sugestoes_aprovadas"][0], "aceito": True}]
+    resp_rascunho = client.patch(
+        f"/api/consultas/{c1['uuid']}/rascunho",
+        json={
+            "anamnese": anamnese_editada,
+            "sugestoes_aprovadas": sugestao_marcada,
+            "documento_paciente": {
+                **c1["documento_paciente"],
+                "orientacoes_paciente": "Rascunho parcial salvo pelo médico.",
+            },
+        },
+    )
+    assert resp_rascunho.status_code == 200
+    dados_rasc = resp_rascunho.json()
+    assert dados_rasc["status"] == "AGUARDANDO_REVISAO"
+    assert dados_rasc["anamnese"]["habitos"] == "Tabagista 1 maço/dia"
+    assert dados_rasc["sugestoes_aprovadas"][0]["aceito"] is True
+
+    # POST /api/consultas/{uuid}/complementar-audio concatena segmentos e reexecuta pipeline
+    segmentos_iniciais = len(c1["transcricao"]["segmentos"])
+
+    def mock_complemento(
+        audio_bytes: bytes,
+        filename: str,
+        groq_client: Any = None,
+        gemini_client: Any = None,
+    ) -> TranscricaoDiarizada:
+        return TranscricaoDiarizada(
+            segmentos=[
+                SegmentoFala(
+                    falante="MEDICO",
+                    texto="A dor irradia para o braço esquerdo?",
+                ),
+                SegmentoFala(
+                    falante="PACIENTE",
+                    texto="Sim, um pouco para o ombro esquerdo.",
+                ),
+            ],
+            transcricao_completa=(
+                "[MEDICO]: A dor irradia para o braço esquerdo?\n"
+                "[PACIENTE]: Sim, um pouco para o ombro esquerdo."
+            ),
+        )
+
+    monkeypatch.setattr(
+        orquestrador_service,
+        "transcrever_e_diarizar_audio",
+        mock_complemento,
+    )
+
+    resp_comp = client.post(
+        f"/api/consultas/{c1['uuid']}/complementar-audio",
+        files={"audio": ("complemento.webm", b"audio-complementar", "audio/webm")},
+    )
+    assert resp_comp.status_code == 200
+    dados_comp = resp_comp.json()
+    assert dados_comp["status"] == "AGUARDANDO_REVISAO"
+    assert len(dados_comp["transcricao"]["segmentos"]) == segmentos_iniciais + 2
+    assert "ombro esquerdo" in dados_comp["transcricao"]["transcricao_completa"]
+    assert all(s["aceito"] is False for s in dados_comp["sugestoes_aprovadas"])
+    assert dados_comp["documento_paciente"]["exames_solicitados"] == []

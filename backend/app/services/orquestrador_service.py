@@ -81,16 +81,26 @@ def _extrair_termos_busca_rag(anamnese: AnamneseEstruturada) -> list[str]:
     termos: list[str] = []
     ignorar = {"", NAO_INFORMADO.lower()}
 
-    if anamnese.queixa_principal.strip().lower() not in ignorar:
-        termos.append(anamnese.queixa_principal.strip())
+    for campo in (
+        anamnese.queixa_principal,
+        anamnese.hda,
+        anamnese.antecedentes,
+        anamnese.habitos,
+        anamnese.medicamentos_em_uso,
+    ):
+        valor = campo.strip()
+        if valor and valor.lower() not in ignorar:
+            termos.append(valor)
 
     for sintoma in anamnese.sintomas:
         nome = sintoma.nome.strip()
         if nome and nome.lower() not in ignorar:
             termos.append(nome)
 
-    if anamnese.antecedentes.strip().lower() not in ignorar:
-        termos.append(anamnese.antecedentes.strip())
+    for alergia in anamnese.alergias:
+        nome_alergia = alergia.strip()
+        if nome_alergia and nome_alergia.lower() not in ignorar:
+            termos.append(nome_alergia)
 
     return termos
 
@@ -101,9 +111,13 @@ def _montar_documento_paciente_rascunho(
 ) -> DocumentoPaciente:
     partes_resumo: list[str] = []
     if anamnese.queixa_principal and anamnese.queixa_principal != NAO_INFORMADO:
-        partes_resumo.append(f"Motivo do atendimento: {anamnese.queixa_principal}.")
+        queixa = anamnese.queixa_principal.strip().rstrip(".")
+        partes_resumo.append(f"Motivo do atendimento: {queixa}.")
     if anamnese.hda and anamnese.hda != NAO_INFORMADO:
-        partes_resumo.append(anamnese.hda)
+        hda = anamnese.hda.strip()
+        if not hda.endswith((".", "!", "?")):
+            hda += "."
+        partes_resumo.append(hda)
     if anamnese.alergias:
         alergias_txt = ", ".join(anamnese.alergias)
         partes_resumo.append(f"Alergias registradas: {alergias_txt}.")
@@ -113,17 +127,10 @@ def _montar_documento_paciente_rascunho(
         or "Atendimento ambulatorial registrado para revisão médica."
     )
 
-    exames_solicitados = [
-        sug.nome for sug in sugestoes_aprovadas if sug.tipo == "EXAME"
-    ]
-    prescricao_aprovada = [
-        sug.nome for sug in sugestoes_aprovadas if sug.tipo == "MEDICAMENTO"
-    ]
-
     orientacoes_lista = [
         f"{sug.nome}: {sug.justificativa}" if sug.justificativa else sug.nome
         for sug in sugestoes_aprovadas
-        if sug.tipo == "ORIENTACAO"
+        if sug.tipo == "ORIENTACAO" and sug.aceito
     ]
     if orientacoes_lista:
         orientacoes_paciente = " ".join(orientacoes_lista)
@@ -133,11 +140,13 @@ def _montar_documento_paciente_rascunho(
             "solicitados e procure atendimento imediato em caso de piora dos sintomas."
         )
 
+    # Princípio "A IA sugere, quem decide é o médico":
+    # exames e prescrições ficam vazios até aprovação explícita do médico.
     return DocumentoPaciente(
         resumo_clinico=resumo_clinico,
         orientacoes_paciente=orientacoes_paciente,
-        exames_solicitados=exames_solicitados,
-        prescricao_aprovada=prescricao_aprovada,
+        exames_solicitados=[],
+        prescricao_aprovada=[],
     )
 
 
@@ -156,7 +165,7 @@ async def executar_pipeline_clinico(
 
     termos_rag = _extrair_termos_busca_rag(anamnese)
     evidencias_obj = await asyncio.to_thread(
-        buscar_evidencias, termos_rag, 8, db_path
+        buscar_evidencias, termos_rag, 10, db_path
     )
     evidencias_rag = [
         ev.model_dump() if isinstance(ev, BaseModel) else ev
@@ -189,18 +198,59 @@ async def executar_pipeline_clinico(
         groq_client=groq_client,
     )
 
+    # Todas as sugestões auditadas nascem com aceito=False aguardando decisão médica
+    sugestoes_pendentes = [
+        sug.model_copy(update={"aceito": False}) for sug in sugestoes_aprovadas
+    ]
+
     documento_paciente = _montar_documento_paciente_rascunho(
         anamnese=anamnese,
-        sugestoes_aprovadas=sugestoes_aprovadas,
+        sugestoes_aprovadas=sugestoes_pendentes,
     )
 
     return ResultadoPipelineClinico(
         transcricao=transcricao,
         anamnese=anamnese,
         perguntas_sugeridas=perguntas_sugeridas,
-        sugestoes_aprovadas=sugestoes_aprovadas,
+        sugestoes_aprovadas=sugestoes_pendentes,
         sugestoes_bloqueadas=sugestoes_bloqueadas,
         documento_paciente=documento_paciente,
+    )
+
+
+async def complementar_consulta_audio(
+    transcricao_anterior: TranscricaoDiarizada,
+    audio_bytes: bytes,
+    filename: str,
+    gemini_client: Any = None,
+    groq_client: Any = None,
+    db_path: Path | None = None,
+) -> ResultadoPipelineClinico:
+    nova_transcricao = await asyncio.to_thread(
+        transcrever_e_diarizar_audio,
+        audio_bytes,
+        filename,
+        groq_client=groq_client,
+        gemini_client=gemini_client,
+    )
+
+    segmentos_combinados = [
+        *transcricao_anterior.segmentos,
+        *nova_transcricao.segmentos,
+    ]
+    transcricao_completa = "\n".join(
+        f"[{seg.falante}]: {seg.texto}" for seg in segmentos_combinados
+    )
+    transcricao_combinada = TranscricaoDiarizada(
+        segmentos=segmentos_combinados,
+        transcricao_completa=transcricao_completa,
+    )
+
+    return await executar_pipeline_clinico(
+        transcricao=transcricao_combinada,
+        gemini_client=gemini_client,
+        groq_client=groq_client,
+        db_path=db_path,
     )
 
 

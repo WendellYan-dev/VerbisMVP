@@ -1,12 +1,292 @@
 import re
 import sqlite3
+import unicodedata
 from pathlib import Path
 
 from pydantic import BaseModel
 
-DEFAULT_DB_PATH = Path(__file__).resolve().parents[1] / "data" / "indice_clinico.db"
+DEFAULT_DB_PATH = (
+    Path(__file__).resolve().parents[1] / "data" / "indice_clinico.db"
+)
 OPERADORES_FTS5 = {"AND", "OR", "NOT", "NEAR"}
 PADRAO_PALAVRAS = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ0-9]+")
+
+FONTES_CODIGOS = ("SIGTAP", "TUSS", "ROI_ANS", "NICE")
+
+STOPWORDS_RAG = {
+    "com",
+    "sem",
+    "para",
+    "por",
+    "pelo",
+    "pela",
+    "pelos",
+    "pelas",
+    "uma",
+    "uns",
+    "umas",
+    "que",
+    "qual",
+    "quais",
+    "dos",
+    "das",
+    "nos",
+    "nas",
+    "nao",
+    "sim",
+    "mas",
+    "mais",
+    "menos",
+    "muito",
+    "muita",
+    "muitos",
+    "muitas",
+    "pouco",
+    "pouca",
+    "desde",
+    "ontem",
+    "hoje",
+    "noite",
+    "manha",
+    "tarde",
+    "dia",
+    "dias",
+    "hora",
+    "horas",
+    "semana",
+    "semanas",
+    "mes",
+    "meses",
+    "ano",
+    "anos",
+    "tempo",
+    "vez",
+    "vezes",
+    "todo",
+    "toda",
+    "todos",
+    "todas",
+    "cada",
+    "isso",
+    "isto",
+    "essa",
+    "esse",
+    "esta",
+    "este",
+    "estou",
+    "sinto",
+    "sentindo",
+    "tenho",
+    "tinha",
+    "tomo",
+    "tomando",
+    "tomei",
+    "faz",
+    "fazer",
+    "meio",
+    "meia",
+    "forte",
+    "fraca",
+    "leve",
+    "moderada",
+    "intensa",
+    "informado",
+    "informada",
+    "consulta",
+    "paciente",
+    "medico",
+    "doutor",
+    "senhor",
+    "senhora",
+    "quando",
+    "onde",
+    "como",
+    "porque",
+    "entao",
+    "aqui",
+    "bem",
+    "mal",
+    "tipo",
+    "coisa",
+    "sobre",
+    "apos",
+    "antes",
+    "depois",
+    "durante",
+    "relata",
+    "refere",
+    "nega",
+    "uso",
+    "diario",
+    "diaria",
+}
+
+EXPANSAO_SEMANTICA_CLINICA: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (
+        (
+            "dor no peito",
+            "dor apertada",
+            "aperto no peito",
+            "peso no peito",
+            "dor toracica",
+            "toracica",
+            "retroesternal",
+            "precordial",
+            "peito",
+            "coronariana",
+            "angina",
+            "infarto",
+        ),
+        (
+            "toracica",
+            "coronariana",
+            "coronarianas",
+            "angina",
+            "infarto",
+            "eletrocardiograma",
+            "40101010",
+            "troponina",
+            "40302571",
+            "cardiovascular",
+            "dislipidemia",
+        ),
+    ),
+    (
+        (
+            "pressao alta",
+            "pressao",
+            "hipertensao",
+            "hipertenso",
+            "hipertensa",
+            "losartana",
+            "enalapril",
+        ),
+        (
+            "hipertensao",
+            "losartana",
+            "enalapril",
+            "anti-hipertensivo",
+            "mapa",
+            "cardiovascular",
+            "creatinina",
+            "eletrocardiograma",
+        ),
+    ),
+    (
+        (
+            "febre",
+            "dor no corpo",
+            "corpo moido",
+            "mialgia",
+            "atras dos olhos",
+            "retro-orbitaria",
+            "dengue",
+        ),
+        (
+            "dengue",
+            "arbovirose",
+            "hemograma",
+            "plaquetas",
+            "ns1",
+            "dipirona",
+            "paracetamol",
+        ),
+    ),
+    (
+        (
+            "cigarro",
+            "tabagismo",
+            "fumante",
+            "fuma",
+            "fumo",
+            "maco",
+        ),
+        (
+            "tabagismo",
+            "bupropiona",
+            "nicotina",
+            "espirometria",
+            "radiografia",
+            "pulmonar",
+        ),
+    ),
+    (
+        (
+            "empanzinado",
+            "queimacao",
+            "azia",
+            "estomago",
+            "refluxo",
+            "gastrite",
+            "epigastrica",
+            "indigestao",
+        ),
+        (
+            "refluxo",
+            "omeprazol",
+        ),
+    ),
+    (
+        (
+            "falta de ar",
+            "dispneia",
+            "chiado",
+            "asma",
+            "cansaco",
+        ),
+        (
+            "asma",
+            "pulmonar",
+            "espirometria",
+            "radiografia",
+            "torax",
+        ),
+    ),
+    (
+        (
+            "colesterol",
+            "triglicerideos",
+            "dislipidemia",
+        ),
+        (
+            "dislipidemia",
+            "lipidograma",
+            "colesterol",
+            "sinvastatina",
+            "atorvastatina",
+            "cardiovascular",
+        ),
+    ),
+    (
+        (
+            "diabetes",
+            "diabetico",
+            "diabetica",
+            "glicemia",
+            "acucar no sangue",
+        ),
+        (
+            "diabete",
+            "diabetes",
+            "glicemia",
+            "hemoglobina",
+            "metformina",
+            "insulina",
+        ),
+    ),
+    (
+        (
+            "dipirona",
+            "dor cronica",
+            "analgesia",
+        ),
+        (
+            "dipirona",
+            "paracetamol",
+            "omeprazol",
+        ),
+    ),
+)
 
 
 class EvidenciaClinica(BaseModel):
@@ -17,11 +297,49 @@ class EvidenciaClinica(BaseModel):
     score: float
 
 
+def _normalizar_sem_acento(texto: str) -> str:
+    decomposicao = unicodedata.normalize("NFKD", texto or "")
+    sem_acentos = "".join(
+        ch for ch in decomposicao if not unicodedata.combining(ch)
+    )
+    return re.sub(r"\s+", " ", sem_acentos.lower()).strip()
+
+
+def resolver_caminho_indice(db_path: Path | None = None) -> Path:
+    if db_path is not None:
+        return Path(db_path)
+
+    candidatos = (
+        DEFAULT_DB_PATH,
+        Path.cwd() / "backend" / "app" / "data" / "indice_clinico.db",
+        Path.cwd() / "app" / "data" / "indice_clinico.db",
+    )
+    for caminho in candidatos:
+        if caminho.exists():
+            return caminho.resolve()
+    return DEFAULT_DB_PATH
+
+
+def expandir_termos_clinicos(termos: list[str]) -> list[str]:
+    texto_combinado = _normalizar_sem_acento(" ".join(t for t in termos if t))
+    expandidos: list[str] = list(termos)
+
+    if not texto_combinado:
+        return expandidos
+
+    for gatilhos, termos_tecnicos in EXPANSAO_SEMANTICA_CLINICA:
+        if any(gatilho in texto_combinado for gatilho in gatilhos):
+            expandidos.extend(termos_tecnicos)
+
+    return expandidos
+
+
 def _montar_query_fts5(termos: list[str]) -> str:
+    termos_expandidos = expandir_termos_clinicos(termos)
     tokens_unicos: list[str] = []
     vistos: set[str] = set()
 
-    for termo in termos:
+    for termo in termos_expandidos:
         if not termo:
             continue
         for palavra in PADRAO_PALAVRAS.findall(termo):
@@ -29,18 +347,114 @@ def _montar_query_fts5(termos: list[str]) -> str:
                 continue
             if palavra.upper() in OPERADORES_FTS5:
                 continue
-            chave = palavra.lower()
+            chave = _normalizar_sem_acento(palavra)
+            if len(chave) < 3 or chave in STOPWORDS_RAG:
+                continue
             if chave not in vistos:
                 vistos.add(chave)
                 tokens_unicos.append(f'"{palavra}"')
+                if chave != palavra.lower():
+                    tokens_unicos.append(f'"{chave}"')
 
     return " OR ".join(tokens_unicos)
+
+
+def _extrair_chave_diversidade(fonte: str, conteudo: str) -> str | None:
+    if fonte == "PCDT":
+        match = re.search(r"Diretriz:\s*([^|]+)", conteudo)
+        if match:
+            return _normalizar_sem_acento(match.group(1))
+        match_nome = re.search(r"Nome:\s*([^|]+)", conteudo)
+        if match_nome:
+            return _normalizar_sem_acento(match_nome.group(1))
+    else:
+        match_sub = re.search(r"SUBGRUPO:\s*([^|]+)", conteudo)
+        if match_sub:
+            return _normalizar_sem_acento(match_sub.group(1))
+        match_proc = re.search(
+            r"(?:Termo TUSS|PROCEDIMENTO):\s*([^|]+)", conteudo
+        )
+        if match_proc:
+            return _normalizar_sem_acento(match_proc.group(1))[:40]
+    return None
+
+
+def _consultar_por_fontes(
+    cursor: sqlite3.Cursor,
+    query_fts: str,
+    fontes: tuple[str, ...],
+    cota: int,
+    vistos_conteudo: set[tuple[str, str]],
+    max_por_grupo: int = 2,
+) -> list[EvidenciaClinica]:
+    if cota <= 0 or not fontes:
+        return []
+
+    placeholders = ", ".join("?" for _ in fontes)
+    sql = f"""
+        SELECT fonte, arquivo, referencia, conteudo, bm25(documentos_fts) AS score
+        FROM documentos_fts
+        WHERE documentos_fts MATCH ?
+          AND fonte IN ({placeholders})
+        ORDER BY score ASC
+        LIMIT ?;
+    """
+    limite_bruto = max(cota * 15, 60)
+    linhas = cursor.execute(sql, (query_fts, *fontes, limite_bruto)).fetchall()
+
+    selecionadas: list[EvidenciaClinica] = []
+    reserva: list[EvidenciaClinica] = []
+    contagem_grupo: dict[str, int] = {}
+
+    for fonte, arquivo, referencia, conteudo, score in linhas:
+        # Ignora linhas de metadado puro ("Situação das tabelas" / "TUSS 22")
+        if fonte in {"SIGTAP", "TUSS"} and referencia.startswith(
+            ("Situação das tabelas", "TUSS 22 ")
+        ):
+            continue
+
+        chave_dedup = (referencia, conteudo)
+        if chave_dedup in vistos_conteudo:
+            continue
+
+        evidencia = EvidenciaClinica(
+            fonte=fonte,
+            arquivo=arquivo,
+            referencia=referencia,
+            conteudo=conteudo,
+            score=float(score),
+        )
+
+        chave_grupo = _extrair_chave_diversidade(fonte, conteudo)
+        if chave_grupo and contagem_grupo.get(chave_grupo, 0) >= max_por_grupo:
+            reserva.append(evidencia)
+            continue
+
+        vistos_conteudo.add(chave_dedup)
+        if chave_grupo:
+            contagem_grupo[chave_grupo] = contagem_grupo.get(chave_grupo, 0) + 1
+        selecionadas.append(evidencia)
+
+        if len(selecionadas) >= cota:
+            break
+
+    if len(selecionadas) < cota:
+        for ev in reserva:
+            chave_dedup = (ev.referencia, ev.conteudo)
+            if chave_dedup in vistos_conteudo:
+                continue
+            vistos_conteudo.add(chave_dedup)
+            selecionadas.append(ev)
+            if len(selecionadas) >= cota:
+                break
+
+    return selecionadas
 
 
 def buscar_evidencias(
     termos: list[str], limite: int = 8, db_path: Path | None = None
 ) -> list[EvidenciaClinica]:
-    caminho_banco = Path(db_path) if db_path is not None else DEFAULT_DB_PATH
+    caminho_banco = resolver_caminho_indice(db_path)
     if not caminho_banco.exists() or limite <= 0:
         return []
 
@@ -48,44 +462,50 @@ def buscar_evidencias(
     if not query_fts:
         return []
 
+    cota_pcdt = min(max(4, limite // 2), limite)
+    cota_codigos = max(0, limite - cota_pcdt)
+
     try:
         conn = sqlite3.connect(str(caminho_banco))
         try:
             cursor = conn.cursor()
-            cursor.execute(
-                """
-                SELECT fonte, arquivo, referencia, conteudo, bm25(documentos_fts) AS score
-                FROM documentos_fts
-                WHERE documentos_fts MATCH ?
-                ORDER BY score ASC
-                LIMIT ?;
-                """,
-                (query_fts, limite * 2),
+            vistos_conteudo: set[tuple[str, str]] = set()
+
+            evidencias_pcdt = _consultar_por_fontes(
+                cursor=cursor,
+                query_fts=query_fts,
+                fontes=("PCDT",),
+                cota=cota_pcdt,
+                vistos_conteudo=vistos_conteudo,
+                max_por_grupo=1,
             )
-            linhas = cursor.fetchall()
+
+            cota_codigos_efetiva = limite - len(evidencias_pcdt)
+            evidencias_codigos = _consultar_por_fontes(
+                cursor=cursor,
+                query_fts=query_fts,
+                fontes=FONTES_CODIGOS,
+                cota=max(cota_codigos, cota_codigos_efetiva),
+                vistos_conteudo=vistos_conteudo,
+                max_por_grupo=1,
+            )
+
+            evidencias = evidencias_pcdt + evidencias_codigos
+
+            # Se sobrou espaço (ex.: base de teste contendo apenas PCDT), completa com PCDT
+            if len(evidencias) < limite:
+                extras_pcdt = _consultar_por_fontes(
+                    cursor=cursor,
+                    query_fts=query_fts,
+                    fontes=("PCDT",),
+                    cota=limite - len(evidencias),
+                    vistos_conteudo=vistos_conteudo,
+                    max_por_grupo=limite,
+                )
+                evidencias.extend(extras_pcdt)
         finally:
             conn.close()
     except sqlite3.Error:
         return []
 
-    evidencias: list[EvidenciaClinica] = []
-    vistos: set[tuple[str, str, str, str]] = set()
-
-    for fonte, arquivo, referencia, conteudo, score in linhas:
-        chave = (fonte, arquivo, referencia, conteudo)
-        if chave in vistos:
-            continue
-        vistos.add(chave)
-        evidencias.append(
-            EvidenciaClinica(
-                fonte=fonte,
-                arquivo=arquivo,
-                referencia=referencia,
-                conteudo=conteudo,
-                score=float(score),
-            )
-        )
-        if len(evidencias) >= limite:
-            break
-
-    return evidencias
+    return evidencias[:limite]
