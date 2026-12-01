@@ -1,18 +1,20 @@
 from typing import Any
 
-from google import genai
-from google.genai import types
-from groq import Groq
+from pydantic import BaseModel
 
-from app.config import settings
-from app.schemas import TranscricaoDiarizada
+from app.schemas import SegmentoFala, TranscricaoDiarizada
+from app.services.llm_service import gerar_estruturado, obter_groq_client
 
 GROQ_STT_MODEL = "whisper-large-v3-turbo"
 GROQ_STT_PROMPT = (
     "Consulta médica ambulatorial no Brasil. "
-    "Termos clínicos, sintomas, medicamentos, alergias e exames."
+    "Termos clínicos, sintomas, medicamentos e alergias: "
+    "Dipirona, Paracetamol, Losartana, Ibuprofeno, Amoxicilina, Omeprazol, "
+    "dor torácica, hipertensão, eletrocardiograma, hemograma."
 )
-GEMINI_MODEL = "gemini-2.5-flash"
+
+LIMITE_CARACTERES_DIARIZACAO = 3500
+TAMANHO_BLOCO_DIARIZACAO = 3000
 
 SYSTEM_INSTRUCTION_DIARIZACAO = (
     "Você é um especialista em transcrição médica clínica no Brasil. "
@@ -24,71 +26,81 @@ SYSTEM_INSTRUCTION_DIARIZACAO = (
 )
 
 
-def _obter_gemini_client(gemini_client: Any = None) -> Any:
-    if gemini_client is not None:
-        return gemini_client
-    if not settings.GEMINI_API_KEY.strip():
-        raise RuntimeError(
-            "GEMINI_API_KEY não configurada no arquivo .env."
-        )
-    return genai.Client(api_key=settings.GEMINI_API_KEY)
+class DiarizacaoLLMOutput(BaseModel):
+    segmentos: list[SegmentoFala]
 
 
-def _obter_groq_client(groq_client: Any = None) -> Any:
-    if groq_client is not None:
-        return groq_client
-    if not settings.GROQ_API_KEY.strip():
-        raise RuntimeError(
-            "GROQ_API_KEY não configurada no arquivo .env."
-        )
-    return Groq(api_key=settings.GROQ_API_KEY)
+def _encontrar_ponto_corte(janela: str, minimo: int) -> int:
+    for separador in (". ", "? ", "! ", ".\n", "?\n", "!\n", "\n", ", ", " "):
+        idx = janela.rfind(separador)
+        if idx >= minimo:
+            return idx + (1 if separador[0] in ".?!" else len(separador))
+    return len(janela)
 
 
-def _extrair_transcricao_resposta(response: Any) -> TranscricaoDiarizada:
-    parsed = getattr(response, "parsed", None)
-    if isinstance(parsed, TranscricaoDiarizada):
-        return parsed
-    if isinstance(parsed, dict):
-        return TranscricaoDiarizada.model_validate(parsed)
+def _dividir_texto_em_blocos(
+    texto_bruto: str,
+    limite_ativacao: int = LIMITE_CARACTERES_DIARIZACAO,
+    tamanho_alvo: int = TAMANHO_BLOCO_DIARIZACAO,
+) -> list[str]:
+    texto_limpo = texto_bruto.strip()
+    if len(texto_limpo) <= limite_ativacao:
+        return [texto_limpo]
 
-    texto_json = getattr(response, "text", None)
-    if isinstance(texto_json, str) and texto_json.strip():
-        return TranscricaoDiarizada.model_validate_json(texto_json)
+    blocos: list[str] = []
+    restante = texto_limpo
+    minimo_corte = max(1, tamanho_alvo // 3)
 
-    raise ValueError(
-        "Resposta inválida do modelo Gemini ao diarizar a transcrição."
-    )
+    while len(restante) > tamanho_alvo:
+        janela = restante[:tamanho_alvo]
+        corte = _encontrar_ponto_corte(janela, minimo_corte)
+        bloco = restante[:corte].strip()
+        if bloco:
+            blocos.append(bloco)
+        restante = restante[corte:].strip()
+
+    if restante:
+        if (
+            blocos
+            and len(blocos[-1]) + 1 + len(restante) <= limite_ativacao
+        ):
+            blocos[-1] = f"{blocos[-1]} {restante}"
+        else:
+            blocos.append(restante)
+
+    return blocos
 
 
 def diarizar_texto_clinico(
-    texto_bruto: str, gemini_client: Any = None
+    texto_bruto: str,
+    gemini_client: Any = None,
+    groq_client: Any = None,
 ) -> TranscricaoDiarizada:
     if not texto_bruto or not texto_bruto.strip():
         raise ValueError(
             "Transcrição vazia: não foi possível identificar fala no áudio."
         )
 
-    client = _obter_gemini_client(gemini_client)
-    config = types.GenerateContentConfig(
-        temperature=0.0,
-        response_mime_type="application/json",
-        response_schema=TranscricaoDiarizada,
-        system_instruction=SYSTEM_INSTRUCTION_DIARIZACAO,
-    )
+    blocos = _dividir_texto_em_blocos(texto_bruto)
+    todos_segmentos: list[SegmentoFala] = []
 
-    response = client.models.generate_content(
-        model=GEMINI_MODEL,
-        contents=texto_bruto.strip(),
-        config=config,
-    )
+    for bloco in blocos:
+        diarizada_bloco = gerar_estruturado(
+            system_instruction=SYSTEM_INSTRUCTION_DIARIZACAO,
+            user_content=bloco,
+            response_schema=DiarizacaoLLMOutput,
+            temperature=0.0,
+            gemini_client=gemini_client,
+            groq_client=groq_client,
+        )
+        todos_segmentos.extend(diarizada_bloco.segmentos)
 
-    diarizada = _extrair_transcricao_resposta(response)
     transcricao_completa = "\n".join(
-        f"[{seg.falante}]: {seg.texto}" for seg in diarizada.segmentos
+        f"[{seg.falante}]: {seg.texto}" for seg in todos_segmentos
     )
 
     return TranscricaoDiarizada(
-        segmentos=diarizada.segmentos,
+        segmentos=todos_segmentos,
         transcricao_completa=transcricao_completa,
     )
 
@@ -99,8 +111,7 @@ def transcrever_e_diarizar_audio(
     groq_client: Any = None,
     gemini_client: Any = None,
 ) -> TranscricaoDiarizada:
-    client_groq = _obter_groq_client(groq_client)
-    client_gemini = _obter_gemini_client(gemini_client)
+    client_groq = obter_groq_client(groq_client)
 
     resposta_stt = client_groq.audio.transcriptions.create(
         file=(filename, audio_bytes),
@@ -117,5 +128,6 @@ def transcrever_e_diarizar_audio(
 
     return diarizar_texto_clinico(
         texto_bruto=texto_bruto,
-        gemini_client=client_gemini,
+        gemini_client=gemini_client,
+        groq_client=client_groq,
     )

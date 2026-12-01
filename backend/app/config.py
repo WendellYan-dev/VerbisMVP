@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     BACKEND_URL: str = "http://localhost:8000"
     GROQ_API_KEY: str = ""
     GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-3.8-flash"
+    GROQ_LLM_MODEL: str = "openai/gpt-oss-120b"
 
     model_config = SettingsConfigDict(
         env_file=(str(ROOT_DIR / ".env"), ".env"),
