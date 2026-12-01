@@ -1,0 +1,460 @@
+import threading
+from collections.abc import Generator
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.database import Base, get_db
+from app.main import app
+from app.models import ConsultaDB
+from app.schemas import (
+    AnamneseEstruturada,
+    PerguntaSugerida,
+    SegmentoFala,
+    SintomaItem,
+    SugestaoClinica,
+    TranscricaoDiarizada,
+)
+from app.services import orquestrador_service
+from app.services.rag_service import EvidenciaClinica
+
+
+@pytest.fixture()
+def test_client_e_session(
+    tmp_path: Path,
+) -> Generator[tuple[TestClient, sessionmaker[Session]], None, None]:
+    db_file = tmp_path / "test_verbis.db"
+    engine_teste = create_engine(
+        f"sqlite:///{db_file}",
+        connect_args={"check_same_thread": False},
+    )
+    TestingSessionLocal = sessionmaker(
+        autocommit=False, autoflush=False, bind=engine_teste
+    )
+    Base.metadata.create_all(bind=engine_teste)
+
+    def override_get_db() -> Generator[Session, None, None]:
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        with TestClient(app) as client:
+            yield client, TestingSessionLocal
+    finally:
+        app.dependency_overrides.clear()
+        Base.metadata.drop_all(bind=engine_teste)
+        engine_teste.dispose()
+
+
+def _anamnese_padrao() -> AnamneseEstruturada:
+    return AnamneseEstruturada(
+        queixa_principal="Dor forte no peito há 2 horas",
+        hda="Dor retroesternal opressiva desencadeada aos esforços com sudorese fria.",
+        sintomas=[
+            SintomaItem(
+                nome="Dor torácica",
+                duracao="2 horas",
+                intensidade="Forte",
+            )
+        ],
+        antecedentes="Hipertensão arterial há 10 anos",
+        medicamentos_em_uso="Enalapril 10mg pela manhã",
+        alergias=["Dipirona"],
+        habitos="Não informado na consulta",
+    )
+
+
+def _evidencias_padrao() -> list[EvidenciaClinica]:
+    return [
+        EvidenciaClinica(
+            fonte="PCDT",
+            arquivo="pcdt_dor_toracica.pdf",
+            referencia="SIGTAP 02.11.02.003-6",
+            conteudo=(
+                "Realizar eletrocardiograma de 12 derivações em até 10 minutos "
+                "na suspeita de síndrome coronariana aguda. Código SIGTAP 02.11.02.003-6."
+            ),
+            score=-1.5,
+        ),
+        EvidenciaClinica(
+            fonte="PCDT",
+            arquivo="pcdt_analgesia.pdf",
+            referencia="PCDT Analgesia p. 12",
+            conteudo=(
+                "Para analgesia em dor aguda considerar Dipirona sódica 500mg "
+                "ou Paracetamol 500mg conforme histórico de alergias."
+            ),
+            score=-1.1,
+        ),
+    ]
+
+
+def _perguntas_padrao() -> list[PerguntaSugerida]:
+    return [
+        PerguntaSugerida(
+            pergunta="A dor irradia para o braço esquerdo, costas ou mandíbula?",
+            prioridade="ALTA",
+            motivo="Essencial para estratificação de síndrome coronariana aguda.",
+        )
+    ]
+
+
+def _sugestoes_brutas_padrao() -> list[SugestaoClinica]:
+    return [
+        SugestaoClinica(
+            id="sug-1",
+            tipo="EXAME",
+            nome="Eletrocardiograma de 12 derivações",
+            justificativa="Avaliação imediata em dor torácica aguda.",
+            fonte_diretriz="PCDT — pcdt_dor_toracica.pdf",
+            codigo_referencia="SIGTAP 02.11.02.003-6",
+            trecho_comprobatorio=(
+                "Realizar eletrocardiograma de 12 derivações em até 10 minutos"
+            ),
+        ),
+        SugestaoClinica(
+            id="sug-2",
+            tipo="MEDICAMENTO",
+            nome="Dipirona sódica 500mg",
+            justificativa="Analgesia sintomática.",
+            fonte_diretriz="PCDT — pcdt_analgesia.pdf",
+            codigo_referencia="PCDT Analgesia p. 12",
+            trecho_comprobatorio=(
+                "considerar Dipirona sódica 500mg ou Paracetamol 500mg"
+            ),
+        ),
+    ]
+
+
+def _configurar_mocks_pipeline(
+    monkeypatch: pytest.MonkeyPatch,
+    barreira_paralela: threading.Barrier | None = None,
+) -> None:
+    def mock_extrair_anamnese(
+        transcricao: TranscricaoDiarizada,
+        gemini_client: Any = None,
+        groq_client: Any = None,
+    ) -> AnamneseEstruturada:
+        return _anamnese_padrao()
+
+    def mock_buscar_evidencias(
+        termos: list[str], limite: int = 8, db_path: Path | None = None
+    ) -> list[EvidenciaClinica]:
+        return _evidencias_padrao()
+
+    def mock_analisar_lacunas(
+        anamnese: AnamneseEstruturada,
+        gemini_client: Any = None,
+        groq_client: Any = None,
+    ) -> list[PerguntaSugerida]:
+        if barreira_paralela is not None:
+            barreira_paralela.wait()
+        return _perguntas_padrao()
+
+    def mock_sugerir_condutas(
+        anamnese: AnamneseEstruturada,
+        evidencias_rag: list[dict[str, Any]],
+        gemini_client: Any = None,
+        groq_client: Any = None,
+    ) -> list[SugestaoClinica]:
+        if barreira_paralela is not None:
+            barreira_paralela.wait()
+        return _sugestoes_brutas_padrao()
+
+    monkeypatch.setattr(
+        orquestrador_service, "extrair_anamnese", mock_extrair_anamnese
+    )
+    monkeypatch.setattr(
+        orquestrador_service, "buscar_evidencias", mock_buscar_evidencias
+    )
+    monkeypatch.setattr(
+        orquestrador_service, "analisar_lacunas", mock_analisar_lacunas
+    )
+    monkeypatch.setattr(
+        orquestrador_service, "sugerir_condutas", mock_sugerir_condutas
+    )
+
+
+def test_listar_simulacoes_retorna_casos(
+    test_client_e_session: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    client, _ = test_client_e_session
+
+    response = client.get("/api/consultas/simulacoes")
+
+    assert response.status_code == 200
+    casos = response.json()
+    assert len(casos) == 3
+    ids = {c["id"] for c in casos}
+    assert ids == {
+        "caso_1_dor_toracica",
+        "caso_2_hipertensao",
+        "caso_3_dengue",
+    }
+    for caso in casos:
+        assert "titulo" in caso
+        assert "descricao" in caso
+        assert "paciente_exemplo" in caso
+
+
+def test_processar_audio_e_simulacao_exigem_consentimento_lgpd(
+    test_client_e_session: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    client, session_factory = test_client_e_session
+
+    resp_sim = client.post(
+        "/api/consultas/processar-simulacao",
+        json={
+            "paciente_nome": "Carlos Mendes",
+            "paciente_whatsapp": "5511999999999",
+            "consentimento_lgpd": False,
+            "caso_id": "caso_1_dor_toracica",
+        },
+    )
+    assert resp_sim.status_code == 400
+    assert "LGPD" in resp_sim.json()["detail"]
+
+    resp_audio = client.post(
+        "/api/consultas/processar-audio",
+        data={
+            "paciente_nome": "Carlos Mendes",
+            "paciente_whatsapp": "5511999999999",
+            "consentimento_lgpd": "false",
+        },
+        files={"audio": ("consulta.webm", b"audio-bytes", "audio/webm")},
+    )
+    assert resp_audio.status_code == 400
+    assert "LGPD" in resp_audio.json()["detail"]
+
+    resp_audio_vazio = client.post(
+        "/api/consultas/processar-audio",
+        data={
+            "paciente_nome": "Carlos Mendes",
+            "paciente_whatsapp": "5511999999999",
+            "consentimento_lgpd": "true",
+        },
+        files={"audio": ("vazio.webm", b"", "audio/webm")},
+    )
+    assert resp_audio_vazio.status_code == 400
+
+    resp_caso_invalido = client.post(
+        "/api/consultas/processar-simulacao",
+        json={
+            "paciente_nome": "Carlos Mendes",
+            "paciente_whatsapp": "5511999999999",
+            "consentimento_lgpd": True,
+            "caso_id": "caso_inexistente",
+        },
+    )
+    assert resp_caso_invalido.status_code == 404
+
+    with session_factory() as db:
+        assert db.query(ConsultaDB).count() == 0
+
+
+def test_processar_simulacao_executa_agentes_em_paralelo_e_salva_consulta(
+    test_client_e_session: tuple[TestClient, sessionmaker[Session]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, session_factory = test_client_e_session
+    # Barreira de 2 threads comprova execução concorrente real via asyncio.gather
+    barreira = threading.Barrier(2, timeout=2.0)
+    _configurar_mocks_pipeline(monkeypatch, barreira_paralela=barreira)
+
+    response = client.post(
+        "/api/consultas/processar-simulacao",
+        json={
+            "paciente_nome": "Carlos Eduardo Mendes",
+            "paciente_whatsapp": "5511988887777",
+            "consentimento_lgpd": True,
+            "caso_id": "caso_1_dor_toracica",
+        },
+    )
+
+    assert response.status_code == 201
+    dados = response.json()
+    assert dados["status"] == "AGUARDANDO_REVISAO"
+    assert dados["paciente_nome"] == "Carlos Eduardo Mendes"
+    assert dados["consentimento_lgpd"] is True
+    assert dados["expira_em"] is not None
+    assert len(dados["perguntas_sugeridas"]) == 1
+
+    # Agente 4 real: aprova ECG com lastro e bloqueia Dipirona por alergia
+    assert len(dados["sugestoes_aprovadas"]) == 1
+    assert dados["sugestoes_aprovadas"][0]["id"] == "sug-1"
+    assert (
+        dados["sugestoes_aprovadas"][0]["nome"]
+        == "Eletrocardiograma de 12 derivações"
+    )
+    assert dados["sugestoes_aprovadas"][0]["status_auditoria"] == "VERIFICADO"
+
+    assert len(dados["sugestoes_bloqueadas"]) == 1
+    assert dados["sugestoes_bloqueadas"][0]["item_original"] == "Dipirona sódica 500mg"
+    assert "Dipirona" in dados["sugestoes_bloqueadas"][0]["motivo_bloqueio"]
+
+    assert dados["documento_paciente"]["exames_solicitados"] == [
+        "Eletrocardiograma de 12 derivações"
+    ]
+    assert dados["documento_paciente"]["prescricao_aprovada"] == []
+
+    consulta_uuid = dados["uuid"]
+    resp_get = client.get(f"/api/consultas/{consulta_uuid}")
+    assert resp_get.status_code == 200
+    assert resp_get.json()["uuid"] == consulta_uuid
+
+    with session_factory() as db:
+        salva = db.query(ConsultaDB).filter_by(uuid=consulta_uuid).first()
+        assert salva is not None
+        assert salva.status == "AGUARDANDO_REVISAO"
+
+
+def test_processar_audio_multipart_completo(
+    test_client_e_session: tuple[TestClient, sessionmaker[Session]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, session_factory = test_client_e_session
+    _configurar_mocks_pipeline(monkeypatch)
+
+    def mock_transcrever_e_diarizar(
+        audio_bytes: bytes,
+        filename: str,
+        groq_client: Any = None,
+        gemini_client: Any = None,
+    ) -> TranscricaoDiarizada:
+        assert audio_bytes == b"fake-ogg-content"
+        assert filename == "consulta_real.ogg"
+        return TranscricaoDiarizada(
+            segmentos=[
+                SegmentoFala(falante="MEDICO", texto="Qual é sua queixa hoje?"),
+                SegmentoFala(
+                    falante="PACIENTE",
+                    texto="Dor no peito há 2 horas e alergia à Dipirona.",
+                ),
+            ],
+            transcricao_completa=(
+                "[MEDICO]: Qual é sua queixa hoje?\n"
+                "[PACIENTE]: Dor no peito há 2 horas e alergia à Dipirona."
+            ),
+        )
+
+    monkeypatch.setattr(
+        orquestrador_service,
+        "transcrever_e_diarizar_audio",
+        mock_transcrever_e_diarizar,
+    )
+
+    response = client.post(
+        "/api/consultas/processar-audio",
+        data={
+            "paciente_nome": "Ana Paula Souza",
+            "paciente_whatsapp": "5521999998888",
+            "consentimento_lgpd": "true",
+        },
+        files={"audio": ("consulta_real.ogg", b"fake-ogg-content", "audio/ogg")},
+    )
+
+    assert response.status_code == 201
+    dados = response.json()
+    assert dados["status"] == "AGUARDANDO_REVISAO"
+    assert dados["paciente_nome"] == "Ana Paula Souza"
+    assert len(dados["transcricao"]["segmentos"]) == 2
+    assert len(dados["sugestoes_aprovadas"]) == 1
+    assert len(dados["sugestoes_bloqueadas"]) == 1
+
+    with session_factory() as db:
+        salva = db.query(ConsultaDB).filter_by(uuid=dados["uuid"]).first()
+        assert salva is not None
+        assert salva.paciente_nome == "Ana Paula Souza"
+
+
+def test_aprovacao_medica_e_acesso_documento_paciente(
+    test_client_e_session: tuple[TestClient, sessionmaker[Session]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, session_factory = test_client_e_session
+    _configurar_mocks_pipeline(monkeypatch)
+
+    resp_criacao = client.post(
+        "/api/consultas/processar-simulacao",
+        json={
+            "paciente_nome": "João da Silva",
+            "paciente_whatsapp": "5511977776666",
+            "consentimento_lgpd": True,
+            "caso_id": "caso_1_dor_toracica",
+        },
+    )
+    assert resp_criacao.status_code == 201
+    consulta = resp_criacao.json()
+    consulta_uuid = consulta["uuid"]
+
+    # Antes da aprovação médica, acesso público ao documento deve ser negado (403)
+    resp_doc_antes = client.get(
+        f"/api/consultas/{consulta_uuid}/documento-paciente"
+    )
+    assert resp_doc_antes.status_code == 403
+
+    # UUID inexistente deve retornar 404 em ambas as rotas
+    assert client.get("/api/consultas/uuid-inexistente").status_code == 404
+    assert (
+        client.get("/api/consultas/uuid-inexistente/documento-paciente").status_code
+        == 404
+    )
+
+    # Aprovação médica (Human-in-the-Loop) com edição de resumo e orientações
+    payload_aprovacao = {
+        "anamnese": consulta["anamnese"],
+        "sugestoes_aprovadas": consulta["sugestoes_aprovadas"],
+        "documento_paciente": {
+            "resumo_clinico": "Atendimento revisado pelo médico por dor torácica aguda.",
+            "orientacoes_paciente": "Realizar ECG hoje e evitar Dipirona.",
+            "exames_solicitados": ["Eletrocardiograma de 12 derivações"],
+            "prescricao_aprovada": ["Paracetamol 500mg se dor"],
+        },
+    }
+    resp_aprov = client.put(
+        f"/api/consultas/{consulta_uuid}/aprovar",
+        json=payload_aprovacao,
+    )
+    assert resp_aprov.status_code == 200
+    dados_aprov = resp_aprov.json()
+    assert dados_aprov["status"] == "APROVADA"
+    assert dados_aprov["documento_paciente"]["prescricao_aprovada"] == [
+        "Paracetamol 500mg se dor"
+    ]
+
+    # Após aprovação, documento público do paciente fica liberado sem expor notas internas
+    resp_doc_ok = client.get(
+        f"/api/consultas/{consulta_uuid}/documento-paciente"
+    )
+    assert resp_doc_ok.status_code == 200
+    doc_publico = resp_doc_ok.json()
+    assert doc_publico["uuid"] == consulta_uuid
+    assert doc_publico["status"] == "APROVADA"
+    assert doc_publico["paciente_nome"] == "João da Silva"
+    assert doc_publico["documento_paciente"]["orientacoes_paciente"] == (
+        "Realizar ECG hoje e evitar Dipirona."
+    )
+    assert "sugestoes_bloqueadas" not in doc_publico
+    assert "perguntas_sugeridas" not in doc_publico
+    assert "transcricao" not in doc_publico
+
+    # Simula expiração do prazo de 7 dias e confirma bloqueio 410 Gone
+    with session_factory() as db:
+        registro = db.query(ConsultaDB).filter_by(uuid=consulta_uuid).first()
+        assert registro is not None
+        registro.expira_em = datetime.now(timezone.utc) - timedelta(hours=1)
+        db.commit()
+
+    resp_expirado = client.get(
+        f"/api/consultas/{consulta_uuid}/documento-paciente"
+    )
+    assert resp_expirado.status_code == 410

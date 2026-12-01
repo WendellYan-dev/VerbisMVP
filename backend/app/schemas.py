@@ -95,3 +95,12 @@ class ConsultaProcessadaResponse(BaseModel):
     sugestoes_aprovadas: list[SugestaoClinica]
     sugestoes_bloqueadas: list[SugestaoBloqueada]
     documento_paciente: DocumentoPaciente
+
+
+class DocumentoPacientePublicoResponse(BaseModel):
+    uuid: str
+    status: Literal["APROVADA"]
+    paciente_nome: str
+    criado_em: datetime
+    expira_em: datetime
+    documento_paciente: DocumentoPaciente
