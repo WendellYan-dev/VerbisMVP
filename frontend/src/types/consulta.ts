@@ -4,7 +4,7 @@ export type PrioridadePergunta = "ALTA" | "MEDIA";
 
 export type TipoSugestao = "EXAME" | "MEDICAMENTO" | "ORIENTACAO";
 
-export type StatusAuditoria = "VERIFICADO";
+export type StatusAuditoria = "VERIFICADO" | "ADICIONADO_MEDICO";
 
 export type StatusConsulta = "AGUARDANDO_REVISAO" | "APROVADA";
 
@@ -45,6 +45,26 @@ export interface PerguntaSugerida {
   motivo: string;
 }
 
+export interface PerguntaRespondida {
+  pergunta: string;
+  prioridade: PrioridadePergunta;
+  motivo: string;
+  realizada: boolean;
+  resposta: string;
+}
+
+export interface ReavaliarLacunasRequest {
+  anamnese_atual: AnamneseEstruturada;
+  perguntas_respondidas: PerguntaRespondida[];
+}
+
+export interface ItemSugeridoAutocomplete {
+  nome: string;
+  tipo: "EXAME" | "MEDICAMENTO";
+  fonte_diretriz: string;
+  codigo_referencia: string;
+}
+
 export interface SugestaoClinica {
   id: string;
   tipo: TipoSugestao;
@@ -80,13 +100,23 @@ export interface SimulacaoResumo {
 export interface ConsultaResumoItem {
   uuid: string;
   paciente_nome: string;
+  paciente_cpf?: string | null;
   status: StatusConsulta;
   queixa_principal: string;
   criado_em: string;
 }
 
+export interface ConsultasPaginadasResponse {
+  items: ConsultaResumoItem[];
+  total: number;
+  page: number;
+  per_page: number;
+  total_pages: number;
+}
+
 export interface ProcessarSimulacaoRequest {
   paciente_nome: string;
+  paciente_cpf?: string | null;
   paciente_whatsapp: string;
   consentimento_lgpd: boolean;
   caso_id: string;
@@ -102,6 +132,7 @@ export interface ConsultaProcessadaResponse {
   uuid: string;
   status: StatusConsulta;
   paciente_nome: string;
+  paciente_cpf?: string | null;
   paciente_whatsapp: string;
   consentimento_lgpd: boolean;
   criado_em: string;

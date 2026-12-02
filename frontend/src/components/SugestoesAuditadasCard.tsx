@@ -9,6 +9,8 @@ import {
   Pill,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
+  UserCheck,
 } from "lucide-react";
 import { useState } from "react";
 import type {
@@ -21,6 +23,7 @@ interface SugestoesAuditadasCardProps {
   sugestoesAprovadas: SugestaoClinica[];
   sugestoesBloqueadas: SugestaoBloqueada[];
   onToggleAceito: (id: string) => void;
+  onRemoverSugestao?: (id: string) => void;
   disabled?: boolean;
 }
 
@@ -51,6 +54,7 @@ export function SugestoesAuditadasCard({
   sugestoesAprovadas,
   sugestoesBloqueadas,
   onToggleAceito,
+  onRemoverSugestao,
   disabled = false,
 }: SugestoesAuditadasCardProps) {
   const [trechosAbertos, setTrechosAbertos] = useState<Record<string, boolean>>(
@@ -107,14 +111,18 @@ export function SugestoesAuditadasCard({
                 sugestao.tipo
               );
               const trechoAberto = Boolean(trechosAbertos[sugestao.id]);
+              const adicionadoMedico =
+                sugestao.status_auditoria === "ADICIONADO_MEDICO";
 
               return (
                 <article
                   key={sugestao.id}
                   className={`rounded-xl border p-4 transition-colors ${
-                    sugestao.aceito
-                      ? "border-[#A7F3D0] bg-[#ECFDF5]/40"
-                      : "border-slate-200 bg-white"
+                    adicionadoMedico && sugestao.aceito
+                      ? "border-[#0B3B60]/35 bg-sky-50/40"
+                      : sugestao.aceito
+                        ? "border-[#A7F3D0] bg-[#ECFDF5]/40"
+                        : "border-slate-200 bg-white"
                   }`}
                 >
                   <div className="flex items-start gap-3.5">
@@ -145,10 +153,17 @@ export function SugestoesAuditadasCard({
                           <Icone className="h-3 w-3" />
                           {label}
                         </span>
-                        <span className="inline-flex items-center gap-1 rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-bold text-[#059669]">
-                          <ShieldCheck className="h-3 w-3" />
-                          VERIFICADO (Agente 4)
-                        </span>
+                        {adicionadoMedico ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-[#0B3B60]/20 bg-[#0B3B60] px-2.5 py-0.5 text-[11px] font-bold text-white">
+                            <UserCheck className="h-3 w-3" />
+                            ADICIONADO PELO MÉDICO
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-bold text-[#059669]">
+                            <ShieldCheck className="h-3 w-3" />
+                            VERIFICADO (Agente 4)
+                          </span>
+                        )}
                         <span
                           className={`ml-auto text-xs font-semibold ${
                             sugestao.aceito
@@ -162,14 +177,28 @@ export function SugestoesAuditadasCard({
                         </span>
                       </div>
 
-                      <h3 className="mt-2 text-base font-bold text-[#0B3B60]">
-                        {sugestao.nome}
-                      </h3>
+                      <div className="mt-2 flex flex-wrap items-start justify-between gap-2">
+                        <h3 className="min-w-0 flex-1 break-words text-base font-bold text-[#0B3B60]">
+                          {sugestao.nome}
+                        </h3>
+                        {adicionadoMedico && onRemoverSugestao ? (
+                          <button
+                            type="button"
+                            onClick={() => onRemoverSugestao(sugestao.id)}
+                            disabled={disabled}
+                            aria-label={`Remover ${sugestao.nome}`}
+                            className="inline-flex min-h-[48px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-[#FECACA] bg-white px-3 text-xs font-semibold text-[#DC2626] transition-colors hover:bg-[#FEF2F2] disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                            Remover
+                          </button>
+                        ) : null}
+                      </div>
                       <p className="mt-1 text-sm leading-relaxed text-slate-700">
                         {sugestao.justificativa}
                       </p>
 
-                      {/* Rastreabilidade Obrigatória (RNF04) */}
+                      {/* Rastreabilidade Obrigatória (RNF04) ou origem manual */}
                       <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50/90 p-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -177,26 +206,29 @@ export function SugestoesAuditadasCard({
                               <BookOpen className="h-3 w-3" />
                               {sugestao.fonte_diretriz}
                             </span>
-                            <span className="rounded-md border border-slate-300 bg-white px-2 py-0.5 font-mono font-semibold text-slate-800">
+                            <span className="max-w-full break-all rounded-md border border-slate-300 bg-white px-2 py-0.5 font-mono font-semibold text-slate-800">
                               {sugestao.codigo_referencia}
                             </span>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() => alternarTrecho(sugestao.id)}
-                            aria-expanded={trechoAberto}
-                            className="inline-flex min-h-[48px] cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-[#0284C7] hover:bg-sky-50"
-                          >
-                            {trechoAberto
-                              ? "Ocultar trecho comprobatório"
-                              : "Ver trecho comprobatório"}
-                            {trechoAberto ? (
-                              <ChevronUp className="h-3.5 w-3.5" />
-                            ) : (
-                              <ChevronDown className="h-3.5 w-3.5" />
-                            )}
-                          </button>
+                          {!adicionadoMedico ||
+                          sugestao.fonte_diretriz !== "Decisão Médica" ? (
+                            <button
+                              type="button"
+                              onClick={() => alternarTrecho(sugestao.id)}
+                              aria-expanded={trechoAberto}
+                              className="inline-flex min-h-[48px] cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-[#0284C7] hover:bg-sky-50"
+                            >
+                              {trechoAberto
+                                ? "Ocultar trecho comprobatório"
+                                : "Ver trecho comprobatório"}
+                              {trechoAberto ? (
+                                <ChevronUp className="h-3.5 w-3.5" />
+                              ) : (
+                                <ChevronDown className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          ) : null}
                         </div>
 
                         {trechoAberto ? (

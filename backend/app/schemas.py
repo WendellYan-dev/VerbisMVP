@@ -1,7 +1,28 @@
+import re
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, field_validator, model_validator
+
+
+def normalizar_cpf(cpf: str | None) -> str | None:
+    if cpf is None:
+        return None
+    digitos = re.sub(r"\D", "", str(cpf))
+    if not digitos:
+        return None
+    return digitos
+
+
+def validar_e_normalizar_cpf(cpf: str | None) -> str | None:
+    digitos = normalizar_cpf(cpf)
+    if digitos is None:
+        return None
+    if len(digitos) != 11:
+        raise ValueError(
+            "CPF inválido: informe exatamente 11 dígitos numéricos (com ou sem pontuação)."
+        )
+    return digitos
 
 
 class SegmentoFala(BaseModel):
@@ -99,16 +120,36 @@ class SimulacaoResumo(BaseModel):
 class ConsultaResumoItem(BaseModel):
     uuid: str
     paciente_nome: str
+    paciente_cpf: Optional[str] = None
     status: Literal["AGUARDANDO_REVISAO", "APROVADA"]
     queixa_principal: str
     criado_em: datetime
 
+    @field_validator("paciente_cpf", mode="before")
+    @classmethod
+    def _normalizar_cpf_resumo(cls, valor: Optional[str]) -> Optional[str]:
+        return validar_e_normalizar_cpf(valor)
+
+
+class ConsultasPaginadasResponse(BaseModel):
+    items: list[ConsultaResumoItem]
+    total: int
+    page: int
+    per_page: int
+    total_pages: int
+
 
 class ProcessarSimulacaoRequest(BaseModel):
     paciente_nome: str
+    paciente_cpf: Optional[str] = None
     paciente_whatsapp: str
     consentimento_lgpd: bool
     caso_id: str
+
+    @field_validator("paciente_cpf", mode="before")
+    @classmethod
+    def _normalizar_cpf_simulacao(cls, valor: Optional[str]) -> Optional[str]:
+        return validar_e_normalizar_cpf(valor)
 
 
 class AprovacaoMedicaRequest(BaseModel):
@@ -121,6 +162,7 @@ class ConsultaProcessadaResponse(BaseModel):
     uuid: str
     status: Literal["AGUARDANDO_REVISAO", "APROVADA"]
     paciente_nome: str
+    paciente_cpf: Optional[str] = None
     paciente_whatsapp: str
     consentimento_lgpd: bool
     criado_em: datetime
@@ -131,6 +173,11 @@ class ConsultaProcessadaResponse(BaseModel):
     sugestoes_aprovadas: list[SugestaoClinica]
     sugestoes_bloqueadas: list[SugestaoBloqueada]
     documento_paciente: DocumentoPaciente
+
+    @field_validator("paciente_cpf", mode="before")
+    @classmethod
+    def _normalizar_cpf_response(cls, valor: Optional[str]) -> Optional[str]:
+        return validar_e_normalizar_cpf(valor)
 
 
 class DocumentoPacientePublicoResponse(BaseModel):

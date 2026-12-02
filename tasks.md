@@ -46,13 +46,37 @@
   - **Escopo:** Atualizar `schemas.py` para suportar `PerguntaRespondida` (`pergunta`, `realizada`, `resposta`), criar endpoint `POST /api/consultas/{uuid}/reavaliar-lacunas` que incorpora as respostas do médico à anamnese e reexecuta os Agentes 3 e 4 (gerando novas sugestões de exames/medicamentos auditadas) + rota `GET /api/rag/sugerir-itens?q=...` para autocomplete na base clínica.
   - **Verificação:** `cd backend && pytest tests/test_reavaliacao_lacunas.py -v`
 
-- [ ] **TASK 11 — Frontend: Copiloto de Lacunas Interativo com Resposta Obrigatória**
+- [x] **TASK 11 — Frontend: Copiloto de Lacunas Interativo com Resposta Obrigatória**
   - **Escopo:** Na Etapa 2 da `ConsultaPage.tsx`, ao marcar uma pergunta do Agente 2 como _"Realizada"_, abrir campo de texto **obrigatório** para o médico descrever a resposta do paciente (bloqueando o avanço se estiver vazio) e exibir botão **"Reavaliar Conduta com Novas Respostas"** que atualiza a anamnese, exames e medicamentos sugeridos.
   - **Verificação:** `cd frontend && npm run build`
 
-- [ ] **TASK 12 — Frontend: Adição Manual e Autocomplete de Exames e Medicamentos**
+- [x] **TASK 12 — Frontend: Adição Manual e Autocomplete de Exames e Medicamentos**
   - **Escopo:** Na Etapa 2 da `ConsultaPage.tsx`, adicionar formulário interativo para o médico inserir livremente novos **Exames** ou **Medicamentos/Posologia** (com sugestões em tempo real vindas da base clínica `/api/rag/sugerir-itens` ou texto livre), marcando-os com badge `"ADICIONADO PELO MÉDICO"` e sincronizando automaticamente com o documento final do paciente.
   - **Verificação:** `cd frontend && npm run build`
+
+- [x] **TASK 13 — Investigação e Correção do Botão "Nova Consulta" (Retorno para `/`)**
+  - **Escopo:** Investigar a causa raiz do bug ao clicar no botão **"Nova Consulta"** na tela `/consulta` ou `/consulta/:uuid` (analisando `ConsultaPage.tsx`, `HeaderVerbis.tsx` e `App.tsx`, como conflitos entre `navigate("/")`, `useParams()` / `useEffect` recarregando a consulta anterior ou estados locais não resetados) e corrigir o fluxo para limpar todo o estado da sessão e retornar de forma limpa para a tela inicial `http://localhost:5173/`.
+  - **Verificação:** `cd frontend && npm run build` e teste manual clicando em "Nova Consulta" a partir de `/consulta/:uuid` confirmando o retorno imediato para `/`.
+
+- [ ] **TASK 14 — Melhoria do PDF Final (`/paciente/:uuid`) e Geração de PDF na Tela do Médico (`/consulta/:uuid`)**
+  - **Escopo:** Aprimorar o layout, hierarquia tipográfica e estilos de impressão (`@media print` + `window.print()`) na página pública `PacienteDocumentoPage.tsx` (`/paciente/:uuid`) — criando um documento clínico limpo com cabeçalho institucional Verbis, dados do paciente, data/validade de 7 dias, blocos organizados (resumo, orientações, exames solicitados e prescrição aprovada) e ocultação total de botões/elementos de navegação na folha impressa — e adicionar também o botão **"Gerar / Imprimir PDF"** na tela do médico (`ConsultaPage.tsx` em `/consulta/:uuid`) utilizando o mesmo componente/layout padronizado de documento clínico.
+  - **Verificação:** `cd frontend && npm run build`
+
+- [x] **TASK 15 — Backend: Listagem Paginada de Consultas e Busca por Nome ou CPF**
+  - **Escopo:** Adicionar suporte a `paciente_cpf` (normalizado em 11 dígitos, opcional/compatível com registros antigos e migração segura da tabela `consultas`) em `models.py`, `schemas.py` e nas rotas de criação (`processar-audio` e `processar-simulacao`). Atualizar `GET /api/consultas` para retornar resposta paginada (`items`, `total`, `page`, `per_page`, `total_pages`) ordenada da mais recente para a mais antiga (`criado_em DESC, id DESC`) com filtro opcional `q` (buscando por nome parcial case-insensitive ou dígitos do CPF), e criar endpoint dedicado `GET /api/consultas/buscar` (`?cpf=...` ou `?nome=...`) para retornar todas as consultas vinculadas a um mesmo paciente ordenadas pela mais recente + testes de integração em `backend/tests/test_rotas_consultas.py`.
+  - **Verificação:** `cd backend && pytest -v`
+
+- [x] **TASK 16 — Frontend: Tela Dedicada de Histórico de Consultas Paginado com Busca por Nome ou CPF**
+  - **Escopo:** Substituir a sidebar/drawer de histórico em `HeaderVerbis.tsx` por navegação direta para uma tela dedicada `HistoricoConsultasPage.tsx` (`/historico`, seguindo as skills `verbis-frontend-ui` e `frontend-design` com responsividade total mobile/tablet/desktop). Incluir campo de CPF com máscara `000.000.000-00` na Etapa 1 de `ConsultaPage.tsx`, conectar `api.ts` e `types/consulta.ts` aos novos endpoints paginados e de busca do backend, e construir na tela `/historico` um campo de pesquisa unificado por **Nome ou CPF** (com debounce), listagem ordenada das consultas mais recentes com status, queixa principal, CPF formatado, ações para abrir revisão (`/consulta/:uuid`) ou documento do paciente (`/paciente/:uuid`), e controles completos de paginação (`Anterior`, indicador de página/total e `Próxima`).
+  - **Verificação:** `cd frontend && npm run build`
+
+- [ ] **TASK 17 — Backend: Reorquestração dos Provedores LLM (Groq Primário & Circuit Breaker de Cota)**
+  - **Escopo:** Alterar `config.py`, `.env.example` e `llm_service.py` para definir a cascata **Groq** (`openai/gpt-oss-120b` → `openai/gpt-oss-20b` → `qwen/qwen3.8-27b`) como provedor **primário** por padrão (`LLM_PRIMARY_PROVIDER="groq"`), mantendo o **Gemini** apenas como fallback secundário. Implementar um *circuit breaker* em memória com cooldown automático quando qualquer provedor retornar `429 RESOURCE_EXHAUSTED` (cota diária esgotada), evitando retentativas repetidas com `sleep` a cada agente. Elevar o teto de `max_tokens` nos modelos de fallback (mínimo `4096`–`8192`) para suportar saídas clínicas detalhadas sem truncamento + atualizar testes em `backend/tests/`.
+  - **Verificação:** `cd backend && pytest -v`
+
+- [ ] **TASK 18 — Backend: Enriquecimento e Detalhamento Completo da Saída dos Agentes**
+  - **Escopo:** Refinar os prompts e regras de geração em `agente1_extrator.py`, `agente2_lacunas.py`, `agente3_sugestor.py` e `orquestrador_service.py` para eliminar saídas telegráficas ou excessivamente resumidas, preservando **100% de fidelidade aos fatos ditos e às evidências RAG** (zero alucinação): (1) **Agente 1:** gerar HDA narrativa completa e cronológica (início, localização, irradiação, intensidade, fatores de melhora/piora, sintomas associados e negativas pertinentes explicitamente relatadas), detalhamento completo de medicamentos em uso com dose/frequência, alergias com reação descrita, antecedentes e hábitos; (2) **Agente 2:** expandir `motivo` explicando o impacto diagnóstico/terapêutico de cada pergunta sugerida; (3) **Agente 3:** gerar justificativas clínicas completas correlacionando o quadro às diretrizes e incluir posologia/orientações de uso detalhadas sempre que constarem nos trechos recuperados do PCDT/SIGTAP/TUSS; (4) **Orquestrador (`DocumentoPaciente`):** gerar `resumo_clinico` e `orientacoes_paciente` completos, estruturados e claros para o paciente, incluindo sinais de alerta para retorno imediato + testes validando completude da saída.
+  - **Verificação:** `cd backend && pytest -v`
 
 ## Fase 2: Deploy em Nuvem Gratuita (Somente após aprovação local)
 

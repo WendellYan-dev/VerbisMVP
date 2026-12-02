@@ -6,10 +6,10 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.database import Base, get_db
+from app.database import Base, get_db, init_db
 from app.main import app
 from app.models import ConsultaDB
 from app.schemas import (
@@ -19,6 +19,8 @@ from app.schemas import (
     SintomaItem,
     SugestaoClinica,
     TranscricaoDiarizada,
+    normalizar_cpf,
+    validar_e_normalizar_cpf,
 )
 from app.services import orquestrador_service
 from app.services.rag_service import EvidenciaClinica
@@ -503,13 +505,19 @@ def test_listar_consultas_rascunho_e_complementar_audio(
     c1 = resp1.json()
     c2 = resp2.json()
 
-    # GET /api/consultas retorna histórico em ordem decrescente
+    # GET /api/consultas retorna histórico paginado em ordem decrescente
     resp_lista = client.get("/api/consultas")
     assert resp_lista.status_code == 200
-    lista = resp_lista.json()
+    dados_lista = resp_lista.json()
+    assert dados_lista["total"] == 2
+    assert dados_lista["page"] == 1
+    assert dados_lista["per_page"] == 10
+    assert dados_lista["total_pages"] == 1
+    lista = dados_lista["items"]
     assert len(lista) == 2
     assert lista[0]["uuid"] == c2["uuid"]
     assert lista[0]["paciente_nome"] == "Paciente Dois"
+    assert lista[0]["paciente_cpf"] is None
     assert lista[0]["status"] == "AGUARDANDO_REVISAO"
     assert lista[0]["queixa_principal"] == "Dor forte no peito há 2 horas"
     assert lista[1]["uuid"] == c1["uuid"]
@@ -577,3 +585,282 @@ def test_listar_consultas_rascunho_e_complementar_audio(
     assert "ombro esquerdo" in dados_comp["transcricao"]["transcricao_completa"]
     assert all(s["aceito"] is False for s in dados_comp["sugestoes_aprovadas"])
     assert dados_comp["documento_paciente"]["exames_solicitados"] == []
+
+
+def test_cpf_normalizacao_validacao_e_migracao_sqlite(tmp_path: Path) -> None:
+    assert normalizar_cpf("123.456.789-01") == "12345678901"
+    assert normalizar_cpf("12345678901") == "12345678901"
+    assert normalizar_cpf("") is None
+    assert normalizar_cpf("   ") is None
+    assert normalizar_cpf(None) is None
+
+    assert validar_e_normalizar_cpf("123.456.789-01") == "12345678901"
+    assert validar_e_normalizar_cpf("") is None
+    assert validar_e_normalizar_cpf(None) is None
+
+    with pytest.raises(ValueError, match="11 dígitos"):
+        validar_e_normalizar_cpf("12345")
+
+    with pytest.raises(ValueError, match="11 dígitos"):
+        validar_e_normalizar_cpf("123.456.789-012")
+
+    # Simula banco SQLite legado sem a coluna paciente_cpf e com registro pré-existente
+    legacy_db = tmp_path / "legacy_verbis.db"
+    legacy_engine = create_engine(
+        f"sqlite:///{legacy_db}",
+        connect_args={"check_same_thread": False},
+    )
+    try:
+        with legacy_engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE consultas (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        uuid VARCHAR NOT NULL UNIQUE,
+                        status VARCHAR NOT NULL,
+                        paciente_nome VARCHAR NOT NULL,
+                        paciente_whatsapp VARCHAR NOT NULL,
+                        consentimento_lgpd BOOLEAN NOT NULL,
+                        criado_em DATETIME,
+                        expira_em DATETIME,
+                        transcricao_json JSON NOT NULL,
+                        anamnese_json JSON NOT NULL,
+                        perguntas_sugeridas_json JSON NOT NULL,
+                        sugestoes_aprovadas_json JSON NOT NULL,
+                        sugestoes_bloqueadas_json JSON NOT NULL,
+                        documento_paciente_json JSON NOT NULL
+                    )
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO consultas (
+                        uuid, status, paciente_nome, paciente_whatsapp, consentimento_lgpd,
+                        transcricao_json, anamnese_json, perguntas_sugeridas_json,
+                        sugestoes_aprovadas_json, sugestoes_bloqueadas_json, documento_paciente_json
+                    ) VALUES (
+                        'uuid-legado-1', 'AGUARDANDO_REVISAO', 'Paciente Legado', '5511999999999', 1,
+                        '{}', '{"queixa_principal": "Cefaleia"}', '[]', '[]', '[]', '{}'
+                    )
+                    """
+                )
+            )
+
+        # Executa init_db duas vezes para garantir migração segura e idempotência
+        init_db(legacy_engine)
+        init_db(legacy_engine)
+
+        with legacy_engine.connect() as conn:
+            colunas = {
+                row[1]
+                for row in conn.execute(text("PRAGMA table_info(consultas)")).fetchall()
+            }
+            assert "paciente_cpf" in colunas
+
+            indices = {
+                row[1]
+                for row in conn.execute(text("PRAGMA index_list(consultas)")).fetchall()
+            }
+            assert "ix_consultas_paciente_cpf" in indices
+
+            registro = conn.execute(
+                text(
+                    "SELECT uuid, paciente_nome, paciente_cpf FROM consultas WHERE uuid = 'uuid-legado-1'"
+                )
+            ).fetchone()
+            assert registro is not None
+            assert registro[0] == "uuid-legado-1"
+            assert registro[1] == "Paciente Legado"
+            assert registro[2] is None
+    finally:
+        legacy_engine.dispose()
+
+
+def test_paginacao_e_busca_por_nome_ou_cpf(
+    test_client_e_session: tuple[TestClient, sessionmaker[Session]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _ = test_client_e_session
+    _configurar_mocks_pipeline(monkeypatch)
+
+    def mock_transcrever_audio(
+        audio_bytes: bytes,
+        filename: str,
+        groq_client: Any = None,
+        gemini_client: Any = None,
+    ) -> TranscricaoDiarizada:
+        return TranscricaoDiarizada(
+            segmentos=[
+                SegmentoFala(falante="MEDICO", texto="Como está se sentindo?"),
+                SegmentoFala(
+                    falante="PACIENTE",
+                    texto="Dor no peito há 2 horas.",
+                ),
+            ],
+            transcricao_completa=(
+                "[MEDICO]: Como está se sentindo?\n"
+                "[PACIENTE]: Dor no peito há 2 horas."
+            ),
+        )
+
+    monkeypatch.setattr(
+        orquestrador_service,
+        "transcrever_e_diarizar_audio",
+        mock_transcrever_audio,
+    )
+
+    # Rejeição de CPF inválido em ambos os endpoints de criação
+    resp_cpf_invalido_sim = client.post(
+        "/api/consultas/processar-simulacao",
+        json={
+            "paciente_nome": "Teste Inválido",
+            "paciente_cpf": "12345",
+            "paciente_whatsapp": "5511900000000",
+            "consentimento_lgpd": True,
+            "caso_id": "caso_1_dor_toracica",
+        },
+    )
+    assert resp_cpf_invalido_sim.status_code == 422
+
+    resp_cpf_invalido_audio = client.post(
+        "/api/consultas/processar-audio",
+        data={
+            "paciente_nome": "Teste Inválido",
+            "paciente_cpf": "123.456",
+            "paciente_whatsapp": "5511900000000",
+            "consentimento_lgpd": "true",
+        },
+        files={"audio": ("consulta.webm", b"audio-bytes", "audio/webm")},
+    )
+    assert resp_cpf_invalido_audio.status_code == 400
+
+    # Cria 4 consultas (2 do mesmo paciente com CPF formatado e limpo, 1 de outro CPF e 1 sem CPF)
+    r1 = client.post(
+        "/api/consultas/processar-simulacao",
+        json={
+            "paciente_nome": "Carlos Eduardo",
+            "paciente_cpf": "123.456.789-01",
+            "paciente_whatsapp": "5511911111111",
+            "consentimento_lgpd": True,
+            "caso_id": "caso_1_dor_toracica",
+        },
+    )
+    assert r1.status_code == 201
+    c1 = r1.json()
+    assert c1["paciente_cpf"] == "12345678901"
+
+    r2 = client.post(
+        "/api/consultas/processar-audio",
+        data={
+            "paciente_nome": "Ana Beatriz",
+            "paciente_cpf": "98765432100",
+            "paciente_whatsapp": "5511922222222",
+            "consentimento_lgpd": "true",
+        },
+        files={"audio": ("consulta2.webm", b"audio-ana", "audio/webm")},
+    )
+    assert r2.status_code == 201
+    c2 = r2.json()
+    assert c2["paciente_cpf"] == "98765432100"
+
+    r3 = client.post(
+        "/api/consultas/processar-simulacao",
+        json={
+            "paciente_nome": "Paciente Sem CPF",
+            "paciente_whatsapp": "5511933333333",
+            "consentimento_lgpd": True,
+            "caso_id": "caso_2_hipertensao",
+        },
+    )
+    assert r3.status_code == 201
+    c3 = r3.json()
+    assert c3["paciente_cpf"] is None
+
+    r4 = client.post(
+        "/api/consultas/processar-audio",
+        data={
+            "paciente_nome": "Carlos Eduardo",
+            "paciente_cpf": "12345678901",
+            "paciente_whatsapp": "5511911111111",
+            "consentimento_lgpd": "true",
+        },
+        files={"audio": ("consulta4.webm", b"audio-carlos-2", "audio/webm")},
+    )
+    assert r4.status_code == 201
+    c4 = r4.json()
+    assert c4["paciente_cpf"] == "12345678901"
+
+    # Paginação em GET /api/consultas (ordem decrescente: c4, c3, c2, c1)
+    p1 = client.get("/api/consultas", params={"page": 1, "per_page": 2})
+    assert p1.status_code == 200
+    body_p1 = p1.json()
+    assert body_p1["total"] == 4
+    assert body_p1["page"] == 1
+    assert body_p1["per_page"] == 2
+    assert body_p1["total_pages"] == 2
+    assert [item["uuid"] for item in body_p1["items"]] == [c4["uuid"], c3["uuid"]]
+    assert body_p1["items"][0]["paciente_cpf"] == "12345678901"
+    assert body_p1["items"][1]["paciente_cpf"] is None
+
+    p2 = client.get("/api/consultas", params={"page": 2, "per_page": 2})
+    assert p2.status_code == 200
+    body_p2 = p2.json()
+    assert body_p2["total"] == 4
+    assert body_p2["page"] == 2
+    assert body_p2["per_page"] == 2
+    assert body_p2["total_pages"] == 2
+    assert [item["uuid"] for item in body_p2["items"]] == [c2["uuid"], c1["uuid"]]
+
+    # Busca via ?q= por nome parcial case-insensitive
+    busca_nome = client.get("/api/consultas", params={"q": "carlos"})
+    assert busca_nome.status_code == 200
+    body_nome = busca_nome.json()
+    assert body_nome["total"] == 2
+    assert [item["uuid"] for item in body_nome["items"]] == [c4["uuid"], c1["uuid"]]
+
+    # Busca via ?q= por CPF formatado (com pontos e traço) e parcial sem pontuação
+    busca_cpf_fmt = client.get("/api/consultas", params={"q": "123.456.789-01"})
+    assert busca_cpf_fmt.status_code == 200
+    assert [item["uuid"] for item in busca_cpf_fmt.json()["items"]] == [
+        c4["uuid"],
+        c1["uuid"],
+    ]
+
+    busca_cpf_parcial = client.get("/api/consultas", params={"q": "987654"})
+    assert busca_cpf_parcial.status_code == 200
+    assert [item["uuid"] for item in busca_cpf_parcial.json()["items"]] == [c2["uuid"]]
+
+    busca_vazia = client.get("/api/consultas", params={"q": "inexistente"})
+    assert busca_vazia.status_code == 200
+    assert busca_vazia.json()["total"] == 0
+    assert busca_vazia.json()["total_pages"] == 0
+    assert busca_vazia.json()["items"] == []
+
+    # Rota dedicada GET /api/consultas/buscar
+    resp_sem_filtro = client.get("/api/consultas/buscar")
+    assert resp_sem_filtro.status_code == 400
+
+    resp_cpf_so_pontuacao = client.get("/api/consultas/buscar", params={"cpf": "---"})
+    assert resp_cpf_so_pontuacao.status_code == 400
+
+    resp_por_cpf_fmt = client.get(
+        "/api/consultas/buscar", params={"cpf": "123.456.789-01"}
+    )
+    assert resp_por_cpf_fmt.status_code == 200
+    assert [item["uuid"] for item in resp_por_cpf_fmt.json()] == [c4["uuid"], c1["uuid"]]
+
+    resp_por_cpf_limpo = client.get(
+        "/api/consultas/buscar", params={"cpf": "12345678901"}
+    )
+    assert resp_por_cpf_limpo.status_code == 200
+    assert [item["uuid"] for item in resp_por_cpf_limpo.json()] == [
+        c4["uuid"],
+        c1["uuid"],
+    ]
+
+    resp_por_nome = client.get("/api/consultas/buscar", params={"nome": "beatriz"})
+    assert resp_por_nome.status_code == 200
+    assert [item["uuid"] for item in resp_por_nome.json()] == [c2["uuid"]]

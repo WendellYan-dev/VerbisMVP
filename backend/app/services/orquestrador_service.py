@@ -440,6 +440,7 @@ async def reavaliar_consulta_com_respostas(
         uuid=consulta.uuid,
         status=consulta.status,
         paciente_nome=consulta.paciente_nome,
+        paciente_cpf=consulta.paciente_cpf,
         paciente_whatsapp=consulta.paciente_whatsapp,
         consentimento_lgpd=consulta.consentimento_lgpd,
         criado_em=_garantir_utc(consulta.criado_em),
