@@ -2,8 +2,11 @@ import re
 import sqlite3
 import unicodedata
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel
+
+from app.schemas import ItemSugeridoAutocomplete
 
 DEFAULT_DB_PATH = (
     Path(__file__).resolve().parents[1] / "data" / "indice_clinico.db"
@@ -509,3 +512,180 @@ def buscar_evidencias(
         return []
 
     return evidencias[:limite]
+
+
+PALAVRAS_MEDICAMENTO_AUTOCOMPLETE = (
+    "mg",
+    "mcg",
+    "comprimido",
+    "capsula",
+    "gotas",
+    "solucao",
+    "suspensao",
+    "ampola",
+    "dipirona",
+    "paracetamol",
+    "losartana",
+    "enalapril",
+    "omeprazol",
+    "metformina",
+    "insulina",
+    "sinvastatina",
+    "atorvastatina",
+    "bupropiona",
+    "nicotina",
+    "amoxicilina",
+    "ibuprofeno",
+    "clopidogrel",
+    "analgesia",
+    "medicamento",
+    "farmaco",
+    "anti-hipertensivo",
+)
+
+
+def _inferir_tipo_item_autocomplete(
+    nome: str, conteudo: str
+) -> Literal["EXAME", "MEDICAMENTO"]:
+    texto_norm = _normalizar_sem_acento(f"{nome} {conteudo}")
+    for palavra in PALAVRAS_MEDICAMENTO_AUTOCOMPLETE:
+        if re.search(rf"\b{re.escape(palavra)}\b", texto_norm):
+            return "MEDICAMENTO"
+    return "EXAME"
+
+
+def _extrair_nome_limpo_autocomplete(evidencia: EvidenciaClinica) -> str:
+    conteudo = (evidencia.conteudo or "").strip()
+    padroes = (
+        r"Termo TUSS:\s*([^|\n]+)",
+        r"PROCEDIMENTO:\s*([^|\n]+)",
+        r"Nome:\s*([^|\n]+)",
+        r"Diretriz:\s*([^|\n]+)",
+    )
+    for padrao in padroes:
+        match = re.search(padrao, conteudo, flags=re.IGNORECASE)
+        if match:
+            candidato = re.sub(r"\s+", " ", match.group(1)).strip(" -|.;:")
+            if candidato:
+                return candidato[:120]
+
+    primeira_parte = re.split(r"[|\n.]", conteudo)[0].strip()
+    primeira_parte = re.sub(r"\s+", " ", primeira_parte)
+    if len(primeira_parte) > 100:
+        primeira_parte = primeira_parte[:100].rsplit(" ", 1)[0].strip()
+    return primeira_parte or evidencia.referencia
+
+
+def _buscar_evidencias_por_prefixo(
+    termo: str, limite: int, db_path: Path | None = None
+) -> list[EvidenciaClinica]:
+    caminho_banco = resolver_caminho_indice(db_path)
+    if not caminho_banco.exists() or limite <= 0:
+        return []
+
+    palavras = [
+        p
+        for p in PADRAO_PALAVRAS.findall(termo)
+        if len(p) >= 2 and p.upper() not in OPERADORES_FTS5
+    ]
+    if not palavras:
+        return []
+
+    tokens_prefixo: list[str] = []
+    vistos: set[str] = set()
+    for palavra in palavras:
+        norm = _normalizar_sem_acento(palavra)
+        if not norm or norm in vistos:
+            continue
+        vistos.add(norm)
+        tokens_prefixo.append(f'"{palavra}"*')
+        if norm != palavra.lower():
+            tokens_prefixo.append(f'"{norm}"*')
+
+    if not tokens_prefixo:
+        return []
+
+    query_fts = " OR ".join(tokens_prefixo)
+    sql = """
+        SELECT fonte, arquivo, referencia, conteudo, bm25(documentos_fts) AS score
+        FROM documentos_fts
+        WHERE documentos_fts MATCH ?
+        ORDER BY score ASC
+        LIMIT ?;
+    """
+    try:
+        conn = sqlite3.connect(str(caminho_banco))
+        try:
+            linhas = conn.execute(sql, (query_fts, max(limite * 4, 20))).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return []
+
+    resultados: list[EvidenciaClinica] = []
+    for fonte, arquivo, referencia, conteudo, score in linhas:
+        if fonte in {"SIGTAP", "TUSS"} and referencia.startswith(
+            ("Situação das tabelas", "TUSS 22 ")
+        ):
+            continue
+        resultados.append(
+            EvidenciaClinica(
+                fonte=fonte,
+                arquivo=arquivo,
+                referencia=referencia,
+                conteudo=conteudo,
+                score=float(score),
+            )
+        )
+        if len(resultados) >= limite:
+            break
+    return resultados
+
+
+def sugerir_itens_autocomplete(
+    termo: str, limite: int = 6, db_path: Path | None = None
+) -> list[ItemSugeridoAutocomplete]:
+    termo_limpo = (termo or "").strip()
+    if len(termo_limpo) < 2 or limite <= 0:
+        return []
+
+    evidencias = buscar_evidencias(
+        [termo_limpo], limite=max(limite * 2, 12), db_path=db_path
+    )
+
+    # Complementa com busca por prefixo FTS5 (ex.: "eletro" -> "eletrocardiograma")
+    if len(evidencias) < limite:
+        extras_prefixo = _buscar_evidencias_por_prefixo(
+            termo_limpo, limite=max(limite * 2, 12), db_path=db_path
+        )
+        chaves_existentes = {(ev.referencia, ev.conteudo) for ev in evidencias}
+        for ev in extras_prefixo:
+            if (ev.referencia, ev.conteudo) not in chaves_existentes:
+                evidencias.append(ev)
+                chaves_existentes.add((ev.referencia, ev.conteudo))
+
+    itens: list[ItemSugeridoAutocomplete] = []
+    vistos: set[tuple[str, str]] = set()
+
+    for ev in evidencias:
+        nome = _extrair_nome_limpo_autocomplete(ev)
+        if not nome:
+            continue
+        chave = (_normalizar_sem_acento(nome), (ev.referencia or "").strip().lower())
+        if chave in vistos:
+            continue
+        vistos.add(chave)
+
+        fonte_diretriz = f"{ev.fonte} — {ev.arquivo}" if ev.arquivo else ev.fonte
+        itens.append(
+            ItemSugeridoAutocomplete(
+                nome=nome,
+                tipo=_inferir_tipo_item_autocomplete(nome, ev.conteudo),
+                fonte_diretriz=fonte_diretriz,
+                codigo_referencia=ev.referencia,
+            )
+        )
+        if len(itens) >= limite:
+            break
+
+    return itens

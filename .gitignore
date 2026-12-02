@@ -24,8 +24,4 @@ backend/app/data/raw/**/*
 !backend/app/data/raw/*/
 !backend/app/data/raw/**/.gitkeep
 
-specs/
-ANTIGRAVITY.md
-tasks.md
-
 .idea/

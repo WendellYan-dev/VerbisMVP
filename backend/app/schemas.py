@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 
 class SegmentoFala(BaseModel):
@@ -36,6 +36,34 @@ class PerguntaSugerida(BaseModel):
     motivo: str
 
 
+class PerguntaRespondida(BaseModel):
+    pergunta: str
+    prioridade: Literal["ALTA", "MEDIA"]
+    motivo: str
+    realizada: bool = False
+    resposta: Optional[str] = None
+
+    @model_validator(mode="after")
+    def validar_resposta_obrigatoria(self) -> "PerguntaRespondida":
+        if self.realizada and (self.resposta is None or not self.resposta.strip()):
+            raise ValueError(
+                "A resposta é obrigatória quando a pergunta foi marcada como realizada."
+            )
+        return self
+
+
+class ReavaliarLacunasRequest(BaseModel):
+    anamnese_atual: AnamneseEstruturada
+    perguntas_respondidas: list[PerguntaRespondida]
+
+
+class ItemSugeridoAutocomplete(BaseModel):
+    nome: str
+    tipo: Literal["EXAME", "MEDICAMENTO"]
+    fonte_diretriz: str
+    codigo_referencia: str
+
+
 class SugestaoClinica(BaseModel):
     id: str
     tipo: Literal["EXAME", "MEDICAMENTO", "ORIENTACAO"]
@@ -44,7 +72,7 @@ class SugestaoClinica(BaseModel):
     fonte_diretriz: str
     codigo_referencia: str
     trecho_comprobatorio: str
-    status_auditoria: Literal["VERIFICADO"] = "VERIFICADO"
+    status_auditoria: Literal["VERIFICADO", "ADICIONADO_MEDICO"] = "VERIFICADO"
     aceito: bool = True
 
 

@@ -13,8 +13,10 @@ from app.schemas import (
     ConsultaResumoItem,
     DocumentoPaciente,
     DocumentoPacientePublicoResponse,
+    ItemSugeridoAutocomplete,
     PerguntaSugerida,
     ProcessarSimulacaoRequest,
+    ReavaliarLacunasRequest,
     SimulacaoResumo,
     SugestaoBloqueada,
     SugestaoClinica,
@@ -27,9 +29,12 @@ from app.services.orquestrador_service import (
     listar_simulacoes,
     processar_consulta_audio,
     processar_consulta_simulacao,
+    reavaliar_consulta_com_respostas,
 )
+from app.services.rag_service import sugerir_itens_autocomplete
 
 router = APIRouter(prefix="/api/consultas", tags=["Consultas"])
+rag_router = APIRouter(prefix="/api/rag", tags=["RAG"])
 
 
 def _garantir_utc(dt: datetime | None) -> datetime | None:
@@ -452,3 +457,31 @@ def aprovar_consulta(
     db.commit()
     db.refresh(consulta)
     return _consulta_db_para_response(consulta)
+
+
+@router.post(
+    "/{consulta_uuid}/reavaliar-lacunas",
+    response_model=ConsultaProcessadaResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def reavaliar_lacunas(
+    consulta_uuid: str,
+    payload: ReavaliarLacunasRequest,
+    db: Session = Depends(get_db),
+) -> ConsultaProcessadaResponse:
+    return await reavaliar_consulta_com_respostas(
+        consulta_uuid=consulta_uuid,
+        payload=payload,
+        db=db,
+    )
+
+
+@rag_router.get(
+    "/sugerir-itens",
+    response_model=list[ItemSugeridoAutocomplete],
+)
+def sugerir_itens_rag(
+    q: str = Query(default=""),
+    limite: int = Query(default=6, ge=1, le=20),
+) -> list[ItemSugeridoAutocomplete]:
+    return sugerir_itens_autocomplete(termo=q, limite=limite)

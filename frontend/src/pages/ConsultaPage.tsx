@@ -2,17 +2,12 @@ import {
   Activity,
   AlertCircle,
   ArrowRight,
-  CheckCircle2,
-  Clock,
   FileAudio,
   HeartPulse,
-  HelpCircle,
   Info,
   Mic,
   Pause,
   Play,
-  PlusCircle,
-  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Square,
@@ -35,6 +30,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { HeaderVerbis } from "../components/HeaderVerbis";
 import { PainelArquiteturaVerbis } from "../components/PainelArquiteturaVerbis";
 import { PipelineProgressoModal } from "../components/PipelineProgressoModal";
+import { RevisaoMedicaPanel } from "../components/RevisaoMedicaPanel";
 import {
   ApiError,
   listarSimulacoes,
@@ -530,11 +526,6 @@ export function ConsultaPage() {
     return partes.length > 1 ? partes[partes.length - 1].toUpperCase() : "ÁUDIO";
   }, [arquivoUpload]);
 
-  const totalPendentesDecisao = useMemo(() => {
-    if (!consultaAtual) return 0;
-    return consultaAtual.sugestoes_aprovadas.filter((s) => !s.aceito).length;
-  }, [consultaAtual]);
-
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] text-slate-900">
       <HeaderVerbis
@@ -550,25 +541,15 @@ export function ConsultaPage() {
           <div>
             <h1 className="text-2xl font-extrabold tracking-tight text-[#0B3B60] sm:text-3xl">
               {consultaAtual
-                ? "Consulta processada para revisão médica"
+                ? "Revisão médica da consulta"
                 : "Novo atendimento clínico"}
             </h1>
             <p className="mt-1.5 max-w-2xl text-sm text-slate-600 sm:text-base">
               {consultaAtual
-                ? "O pipeline de 4 agentes finalizou a extração e auditoria. Revise as sugestões antes de liberar o documento ao paciente."
+                ? "Revise e edite a anamnese, avalie as lacunas e condutas auditadas pelo Agente 4 e aprove o documento antes de liberar ao paciente."
                 : "Identifique o paciente, registre o consentimento LGPD e capture o áudio da consulta para estruturar a anamnese com auditoria baseada em evidências."}
             </p>
           </div>
-          {consultaAtual ? (
-            <button
-              type="button"
-              onClick={handleNovaConsulta}
-              className="inline-flex min-h-[48px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0B3B60] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#082C49] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0B3B60]"
-            >
-              <PlusCircle className="h-4 w-4" />
-              Nova consulta
-            </button>
-          ) : null}
         </div>
 
         {/* Erro global amigável */}
@@ -592,132 +573,31 @@ export function ConsultaPage() {
           </div>
         ) : null}
 
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
-          {/* COLUNA PRINCIPAL (8 colunas no desktop) */}
-          <div className="space-y-6 lg:col-span-8">
-            {carregandoConsultaUrl ? (
-              <section
-                className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6"
-                aria-busy="true"
-              >
-                <div className="h-6 w-56 animate-pulse rounded bg-slate-200" />
-                <div className="h-20 w-full animate-pulse rounded-xl bg-slate-100" />
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <div className="h-24 animate-pulse rounded-xl bg-slate-100" />
-                  <div className="h-24 animate-pulse rounded-xl bg-slate-100" />
-                  <div className="h-24 animate-pulse rounded-xl bg-slate-100" />
-                </div>
-              </section>
-            ) : consultaAtual ? (
-              /* CARD DE TRANSIÇÃO DA ETAPA 1 CONCLUÍDA (Etapa 2 completa entra na Task 08) */
-              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
-                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
-                          consultaAtual.status === "APROVADA"
-                            ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669]"
-                            : "border-[#FDE68A] bg-[#FFFBEB] text-[#D97706]"
-                        }`}
-                      >
-                        {consultaAtual.status === "APROVADA" ? (
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                        ) : (
-                          <Clock className="h-3.5 w-3.5" />
-                        )}
-                        {consultaAtual.status === "APROVADA"
-                          ? "Aprovada pelo médico"
-                          : "Aguardando revisão médica"}
-                      </span>
-                      <span className="text-xs text-slate-400">
-                        ID {consultaAtual.uuid.slice(0, 8)}
-                      </span>
-                    </div>
-                    <h2 className="mt-3 text-xl font-bold text-[#0B3B60]">
-                      {consultaAtual.paciente_nome}
-                    </h2>
-                    <p className="mt-1 text-sm text-slate-600">
-                      <span className="font-medium text-slate-800">
-                        Queixa principal:
-                      </span>{" "}
-                      {consultaAtual.anamnese.queixa_principal}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Resumo numérico dos 4 Agentes */}
-                <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-4">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[#D97706]">
-                      <HelpCircle className="h-4 w-4 shrink-0" />
-                      <span>Agente 2 — Lacunas</span>
-                    </div>
-                    <p className="mt-2 text-2xl font-extrabold text-amber-950">
-                      {consultaAtual.perguntas_sugeridas.length}
-                    </p>
-                    <p className="mt-0.5 text-xs text-amber-900/80">
-                      perguntas sugeridas ao médico
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl border border-teal-200 bg-teal-50/70 p-4">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[#0D9488]">
-                      <CheckCircle2 className="h-4 w-4 shrink-0" />
-                      <span>Agente 3 — Evidências</span>
-                    </div>
-                    <p className="mt-2 text-2xl font-extrabold text-teal-950">
-                      {consultaAtual.sugestoes_aprovadas.length}
-                    </p>
-                    <p className="mt-0.5 text-xs text-teal-900/80">
-                      {totalPendentesDecisao > 0
-                        ? `${totalPendentesDecisao} pendente(s) de decisão médica`
-                        : "condutas auditadas com fonte"}
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-4">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[#DC2626]">
-                      <ShieldAlert className="h-4 w-4 shrink-0" />
-                      <span>Agente 4 — Bloqueios</span>
-                    </div>
-                    <p className="mt-2 text-2xl font-extrabold text-red-950">
-                      {consultaAtual.sugestoes_bloqueadas.length}
-                    </p>
-                    <p className="mt-0.5 text-xs text-red-900/80">
-                      itens retidos pelo guardrail
-                    </p>
-                  </div>
-                </div>
-
-                {/* Aviso de transição Etapa 1 -> Etapa 2 */}
-                <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
-                  <p className="font-semibold text-[#0B3B60]">
-                    Etapa 1 concluída — dados persistidos com segurança
-                  </p>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                    Transcrição diarizada ({consultaAtual.transcricao.segmentos.length}{" "}
-                    falas), anamnese estruturada e auditoria do Agente 4 já
-                    estão salvas nesta consulta. A tela completa de revisão
-                    médica interativa (Etapa 2) será acoplada na próxima etapa
-                    (Task 08).
-                  </p>
-                </div>
-
-                <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-                  <button
-                    type="button"
-                    onClick={handleNovaConsulta}
-                    className="inline-flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0B3B60] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#082C49]"
-                  >
-                    <PlusCircle className="h-4 w-4" />
-                    Iniciar nova consulta
-                  </button>
-                </div>
-              </section>
-            ) : (
-              /* ETAPA 1 — ENTRADA DA CONSULTA */
-              <>
+        {carregandoConsultaUrl ? (
+          <section
+            className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6"
+            aria-busy="true"
+          >
+            <div className="h-6 w-56 animate-pulse rounded bg-slate-200" />
+            <div className="h-20 w-full animate-pulse rounded-xl bg-slate-100" />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="h-24 animate-pulse rounded-xl bg-slate-100" />
+              <div className="h-24 animate-pulse rounded-xl bg-slate-100" />
+              <div className="h-24 animate-pulse rounded-xl bg-slate-100" />
+            </div>
+          </section>
+        ) : consultaAtual ? (
+          /* ETAPA 2 — PAINEL DE REVISÃO MÉDICA (HUMAN-IN-THE-LOOP) */
+          <RevisaoMedicaPanel
+            consulta={consultaAtual}
+            onNovaConsulta={handleNovaConsulta}
+            onConsultaAprovada={(atualizada) => setConsultaAtual(atualizada)}
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+            {/* COLUNA PRINCIPAL (8 colunas no desktop) */}
+            <div className="space-y-6 lg:col-span-8">
+              {/* ETAPA 1 — ENTRADA DA CONSULTA */}
                 {/* PASSO 1: IDENTIFICAÇÃO + CONSENTIMENTO LGPD */}
                 <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
@@ -1290,15 +1170,14 @@ export function ConsultaPage() {
                     </div>
                   )}
                 </section>
-              </>
-            )}
-          </div>
+            </div>
 
-          {/* COLUNA LATERAL (4 colunas no desktop) */}
-          <div className="lg:col-span-4">
-            <PainelArquiteturaVerbis />
+            {/* COLUNA LATERAL (4 colunas no desktop) */}
+            <div className="lg:col-span-4">
+              <PainelArquiteturaVerbis />
+            </div>
           </div>
-        </div>
+        )}
       </main>
     </div>
   );

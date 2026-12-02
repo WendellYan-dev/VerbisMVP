@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 import app.models  # noqa: F401 - garante registro das tabelas no Base.metadata
 from app.config import settings
 from app.database import Base, engine
-from app.routers.consultas import router as consultas_router
+from app.routers.consultas import rag_router, router as consultas_router
 
 
 @asynccontextmanager
@@ -38,6 +38,7 @@ app.add_middleware(
 
 
 app.include_router(consultas_router)
+app.include_router(rag_router)
 
 
 @app.get("/health")
