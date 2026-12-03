@@ -26,8 +26,63 @@ SYSTEM_INSTRUCTION_DIARIZACAO = (
 )
 
 
+# Frases que o Whisper costuma "alucinar" em trechos curtos de silêncio/ruído.
+# Só são descartadas quando correspondem ao trecho inteiro (legenda ao vivo).
+ALUCINACOES_SILENCIO_STT = {
+    "legendas pela comunidade amara.org",
+    "legendas pela comunidade amara org",
+    "obrigado por assistir",
+    "obrigada por assistir",
+    "inscreva-se no canal",
+    "tchau, tchau",
+    "...",
+}
+
+
 class DiarizacaoLLMOutput(BaseModel):
     segmentos: list[SegmentoFala]
+
+
+def _extrair_texto_resposta_stt(resposta_stt: Any) -> str:
+    if isinstance(resposta_stt, str):
+        return resposta_stt
+    return getattr(resposta_stt, "text", "") or ""
+
+
+def limpar_texto_tempo_real(texto: str) -> str:
+    texto_limpo = " ".join((texto or "").split()).strip()
+    if not texto_limpo:
+        return ""
+    chave = texto_limpo.lower().strip(" .!?")
+    if chave in {item.strip(" .!?") for item in ALUCINACOES_SILENCIO_STT}:
+        return ""
+    if texto_limpo.lower() == GROQ_STT_PROMPT.lower():
+        return ""
+    return texto_limpo
+
+
+def transcrever_audio(
+    audio_bytes: bytes,
+    filename: str,
+    groq_client: Any = None,
+) -> str:
+    """Transcrição leve (Groq whisper-large-v3-turbo) para legendas ao vivo.
+
+    Não executa diarização por LLM nem os 4 agentes clínicos: apenas devolve
+    o texto limpo do trecho curto de áudio recebido.
+    """
+    if not audio_bytes:
+        return ""
+
+    client_groq = obter_groq_client(groq_client)
+    resposta_stt = client_groq.audio.transcriptions.create(
+        file=(filename, audio_bytes),
+        model=GROQ_STT_MODEL,
+        language="pt",
+        prompt=GROQ_STT_PROMPT,
+        response_format="text",
+    )
+    return limpar_texto_tempo_real(_extrair_texto_resposta_stt(resposta_stt))
 
 
 def _encontrar_ponto_corte(janela: str, minimo: int) -> int:

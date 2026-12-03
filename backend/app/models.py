@@ -13,6 +13,7 @@ class ConsultaDB(Base):
     paciente_cpf = Column(String(11), nullable=True, index=True)
     paciente_whatsapp = Column(String(30), nullable=False)
     consentimento_lgpd = Column(Boolean, nullable=False)
+    acessibilidade_libras = Column(Boolean, nullable=False, default=False)
     criado_em = Column(DateTime(timezone=True), nullable=False)
     expira_em = Column(DateTime(timezone=True), nullable=True)
 

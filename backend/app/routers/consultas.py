@@ -1,3 +1,4 @@
+import asyncio
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Literal
@@ -25,6 +26,7 @@ from app.schemas import (
     SugestaoBloqueada,
     SugestaoClinica,
     TranscricaoDiarizada,
+    TranscricaoTempoRealResponse,
     normalizar_cpf,
     validar_e_normalizar_cpf,
 )
@@ -38,6 +40,7 @@ from app.services.orquestrador_service import (
     reavaliar_consulta_com_respostas,
 )
 from app.services.rag_service import sugerir_itens_autocomplete
+from app.services.transcricao_service import transcrever_audio
 
 router = APIRouter(prefix="/api/consultas", tags=["Consultas"])
 rag_router = APIRouter(prefix="/api/rag", tags=["RAG"])
@@ -77,6 +80,7 @@ def _consulta_db_para_resumo(consulta: ConsultaDB) -> ConsultaResumoItem:
         status=consulta.status,
         queixa_principal=queixa,
         criado_em=_garantir_utc(consulta.criado_em),
+        acessibilidade_libras=bool(consulta.acessibilidade_libras),
     )
 
 
@@ -88,6 +92,7 @@ def _consulta_db_para_response(consulta: ConsultaDB) -> ConsultaProcessadaRespon
         paciente_cpf=consulta.paciente_cpf,
         paciente_whatsapp=consulta.paciente_whatsapp,
         consentimento_lgpd=consulta.consentimento_lgpd,
+        acessibilidade_libras=bool(consulta.acessibilidade_libras),
         criado_em=_garantir_utc(consulta.criado_em),
         expira_em=_garantir_utc(consulta.expira_em),
         transcricao=TranscricaoDiarizada.model_validate(consulta.transcricao_json),
@@ -117,6 +122,7 @@ def _persistir_consulta(
     consentimento_lgpd: bool,
     resultado: ResultadoPipelineClinico,
     paciente_cpf: str | None = None,
+    acessibilidade_libras: bool = False,
 ) -> ConsultaDB:
     agora = datetime.now(timezone.utc)
     expira_em = agora + timedelta(days=7)
@@ -128,6 +134,7 @@ def _persistir_consulta(
         paciente_cpf=paciente_cpf,
         paciente_whatsapp=paciente_whatsapp.strip(),
         consentimento_lgpd=consentimento_lgpd,
+        acessibilidade_libras=bool(acessibilidade_libras),
         criado_em=agora,
         expira_em=expira_em,
         transcricao_json=resultado.transcricao.model_dump(),
@@ -231,6 +238,36 @@ def obter_simulacoes() -> list[SimulacaoResumo]:
 
 
 @router.post(
+    "/transcrever-tempo-real",
+    response_model=TranscricaoTempoRealResponse,
+)
+async def transcrever_tempo_real(
+    audio: UploadFile = File(...),
+) -> TranscricaoTempoRealResponse:
+    # Rota estática declarada antes das rotas dinâmicas /{consulta_uuid}.
+    # Transcrição leve para legendas ao vivo (sem diarização nem agentes).
+    audio_bytes = await audio.read()
+    if not audio_bytes:
+        return TranscricaoTempoRealResponse(texto="")
+
+    filename = audio.filename or "trecho-ao-vivo.webm"
+    try:
+        texto = await asyncio.to_thread(transcrever_audio, audio_bytes, filename)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except Exception as exc:  # noqa: BLE001 - falha do provedor STT
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Falha ao transcrever o trecho de áudio ao vivo.",
+        ) from exc
+
+    return TranscricaoTempoRealResponse(texto=(texto or "").strip())
+
+
+@router.post(
     "/processar-audio",
     response_model=ConsultaProcessadaResponse,
     status_code=status.HTTP_201_CREATED,
@@ -240,6 +277,7 @@ async def processar_audio(
     paciente_whatsapp: str = Form(...),
     consentimento_lgpd: bool = Form(...),
     paciente_cpf: str | None = Form(default=None),
+    acessibilidade_libras: bool = Form(False),
     audio: UploadFile = File(...),
     db: Session = Depends(get_db),
 ) -> ConsultaProcessadaResponse:
@@ -289,6 +327,7 @@ async def processar_audio(
         paciente_whatsapp=paciente_whatsapp,
         consentimento_lgpd=consentimento_lgpd,
         resultado=resultado,
+        acessibilidade_libras=acessibilidade_libras,
     )
     return _consulta_db_para_response(consulta)
 
@@ -329,6 +368,7 @@ async def processar_simulacao(
         paciente_whatsapp=payload.paciente_whatsapp,
         consentimento_lgpd=payload.consentimento_lgpd,
         resultado=resultado,
+        acessibilidade_libras=payload.acessibilidade_libras,
     )
     return _consulta_db_para_response(consulta)
 
@@ -463,6 +503,7 @@ def obter_documento_paciente(
         status="APROVADA",
         paciente_nome=consulta.paciente_nome,
         paciente_cpf=consulta.paciente_cpf,
+        acessibilidade_libras=bool(consulta.acessibilidade_libras),
         criado_em=criado_em,
         expira_em=expira_em_final,
         anamnese=(

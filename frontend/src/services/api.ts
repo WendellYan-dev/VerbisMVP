@@ -9,6 +9,7 @@ import type {
   ProcessarSimulacaoRequest,
   ReavaliarLacunasRequest,
   SimulacaoResumo,
+  TranscricaoTempoRealResponse,
 } from "../types/consulta";
 
 export const API_BASE_URL = (
@@ -286,6 +287,7 @@ export async function processarSimulacao(
   const bodyPayload: ProcessarSimulacaoRequest = {
     ...payload,
     paciente_cpf: cpfLimpo ? cpfLimpo : null,
+    acessibilidade_libras: Boolean(payload.acessibilidade_libras),
   };
   return requisicao<ConsultaProcessadaResponse>(
     "/api/consultas/processar-simulacao",
@@ -298,8 +300,14 @@ export async function processarSimulacao(
 }
 
 export async function processarAudio(
-  formData: FormData
+  formData: FormData,
+  opcoes?: { acessibilidadeLibras?: boolean }
 ): Promise<ConsultaProcessadaResponse> {
+  if (opcoes && opcoes.acessibilidadeLibras !== undefined) {
+    formData.set("acessibilidade_libras", String(opcoes.acessibilidadeLibras));
+  } else if (!formData.has("acessibilidade_libras")) {
+    formData.set("acessibilidade_libras", "false");
+  }
   const cpfRaw = formData.get("paciente_cpf");
   if (typeof cpfRaw === "string") {
     const cpfLimpo = normalizarCpf(cpfRaw);
@@ -316,6 +324,35 @@ export async function processarAudio(
       body: formData,
     }
   );
+}
+
+function extensaoParaBlobDeAudio(tipo: string): string {
+  const mime = tipo.toLowerCase();
+  if (mime.includes("mp4") || mime.includes("m4a") || mime.includes("aac")) {
+    return "m4a";
+  }
+  if (mime.includes("ogg")) return "ogg";
+  if (mime.includes("wav")) return "wav";
+  if (mime.includes("mpeg") || mime.includes("mp3")) return "mp3";
+  return "webm";
+}
+
+export async function transcreverTempoReal(
+  audioBlob: Blob,
+  signal?: AbortSignal
+): Promise<TranscricaoTempoRealResponse> {
+  const formData = new FormData();
+  const extensao = extensaoParaBlobDeAudio(audioBlob.type || "");
+  formData.append("audio", audioBlob, `trecho-ao-vivo-${Date.now()}.${extensao}`);
+  const resposta = await requisicao<TranscricaoTempoRealResponse>(
+    "/api/consultas/transcrever-tempo-real",
+    {
+      method: "POST",
+      body: formData,
+      signal,
+    }
+  );
+  return { texto: (resposta?.texto ?? "").trim() };
 }
 
 export async function complementarAudio(

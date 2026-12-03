@@ -22,7 +22,8 @@ from app.schemas import (
     normalizar_cpf,
     validar_e_normalizar_cpf,
 )
-from app.services import orquestrador_service
+from app.routers import consultas as consultas_router
+from app.services import orquestrador_service, transcricao_service
 from app.services.rag_service import EvidenciaClinica
 
 
@@ -888,4 +889,287 @@ def test_documento_paciente_rascunho_completo_com_sinais_alerta() -> None:
     # Princípio Human-in-the-Loop preservado antes da aprovação médica
     assert doc.exames_solicitados == []
     assert doc.prescricao_aprovada == []
+
+
+def _aprovar_consulta_padrao(client: TestClient, consulta: dict[str, Any]) -> None:
+    resp_aprov = client.put(
+        f"/api/consultas/{consulta['uuid']}/aprovar",
+        json={
+            "anamnese": consulta["anamnese"],
+            "sugestoes_aprovadas": [],
+            "documento_paciente": {
+                "resumo_clinico": "Atendimento revisado pelo médico.",
+                "orientacoes_paciente": "Retornar se houver piora.",
+                "exames_solicitados": [],
+                "prescricao_aprovada": [],
+            },
+        },
+    )
+    assert resp_aprov.status_code == 200
+
+
+def test_acessibilidade_libras_persistida_e_exposta_no_documento_paciente(
+    test_client_e_session: tuple[TestClient, sessionmaker[Session]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, session_factory = test_client_e_session
+    _configurar_mocks_pipeline(monkeypatch)
+
+    def mock_transcrever_e_diarizar(
+        audio_bytes: bytes,
+        filename: str,
+        groq_client: Any = None,
+        gemini_client: Any = None,
+    ) -> TranscricaoDiarizada:
+        return TranscricaoDiarizada(
+            segmentos=[
+                SegmentoFala(falante="MEDICO", texto="O que trouxe a senhora hoje?"),
+                SegmentoFala(falante="PACIENTE", texto="Dor no peito há 2 horas."),
+            ],
+            transcricao_completa=(
+                "[MEDICO]: O que trouxe a senhora hoje?\n"
+                "[PACIENTE]: Dor no peito há 2 horas."
+            ),
+        )
+
+    monkeypatch.setattr(
+        orquestrador_service,
+        "transcrever_e_diarizar_audio",
+        mock_transcrever_e_diarizar,
+    )
+
+    # 1) Simulação COM acessibilidade em Libras
+    resp_libras = client.post(
+        "/api/consultas/processar-simulacao",
+        json={
+            "paciente_nome": "Marina Libras",
+            "paciente_whatsapp": "5579999990000",
+            "consentimento_lgpd": True,
+            "caso_id": "caso_1_dor_toracica",
+            "acessibilidade_libras": True,
+        },
+    )
+    assert resp_libras.status_code == 201
+    consulta_libras = resp_libras.json()
+    assert consulta_libras["acessibilidade_libras"] is True
+
+    # 2) Simulação padrão (sem o campo) => False por padrão
+    resp_padrao = client.post(
+        "/api/consultas/processar-simulacao",
+        json={
+            "paciente_nome": "Paulo Padrão",
+            "paciente_whatsapp": "5579988880000",
+            "consentimento_lgpd": True,
+            "caso_id": "caso_1_dor_toracica",
+        },
+    )
+    assert resp_padrao.status_code == 201
+    consulta_padrao = resp_padrao.json()
+    assert consulta_padrao["acessibilidade_libras"] is False
+
+    # 3) Áudio multipart com acessibilidade_libras=true
+    resp_audio = client.post(
+        "/api/consultas/processar-audio",
+        data={
+            "paciente_nome": "Clara Áudio",
+            "paciente_whatsapp": "5579977770000",
+            "consentimento_lgpd": "true",
+            "acessibilidade_libras": "true",
+        },
+        files={"audio": ("consulta.webm", b"fake-webm", "audio/webm")},
+    )
+    assert resp_audio.status_code == 201
+    consulta_audio = resp_audio.json()
+    assert consulta_audio["acessibilidade_libras"] is True
+
+    # 4) Áudio multipart sem o campo => False por padrão
+    resp_audio_padrao = client.post(
+        "/api/consultas/processar-audio",
+        data={
+            "paciente_nome": "Rui Áudio",
+            "paciente_whatsapp": "5579966660000",
+            "consentimento_lgpd": "true",
+        },
+        files={"audio": ("consulta.webm", b"fake-webm", "audio/webm")},
+    )
+    assert resp_audio_padrao.status_code == 201
+    assert resp_audio_padrao.json()["acessibilidade_libras"] is False
+
+    # GET /api/consultas/{uuid} e listagem paginada também expõem a flag
+    assert (
+        client.get(f"/api/consultas/{consulta_libras['uuid']}").json()[
+            "acessibilidade_libras"
+        ]
+        is True
+    )
+    listagem = client.get("/api/consultas", params={"per_page": 50}).json()
+    flags = {item["uuid"]: item["acessibilidade_libras"] for item in listagem["items"]}
+    assert flags[consulta_libras["uuid"]] is True
+    assert flags[consulta_padrao["uuid"]] is False
+    assert flags[consulta_audio["uuid"]] is True
+
+    # Documento público do paciente reflete a flag após aprovação médica
+    _aprovar_consulta_padrao(client, consulta_libras)
+    _aprovar_consulta_padrao(client, consulta_padrao)
+
+    doc_libras = client.get(
+        f"/api/consultas/{consulta_libras['uuid']}/documento-paciente"
+    )
+    assert doc_libras.status_code == 200
+    assert doc_libras.json()["acessibilidade_libras"] is True
+
+    doc_padrao = client.get(
+        f"/api/consultas/{consulta_padrao['uuid']}/documento-paciente"
+    )
+    assert doc_padrao.status_code == 200
+    assert doc_padrao.json()["acessibilidade_libras"] is False
+
+    with session_factory() as db:
+        salva = db.query(ConsultaDB).filter_by(uuid=consulta_libras["uuid"]).first()
+        assert salva is not None
+        assert salva.acessibilidade_libras is True
+        padrao = db.query(ConsultaDB).filter_by(uuid=consulta_padrao["uuid"]).first()
+        assert padrao is not None
+        assert padrao.acessibilidade_libras is False
+
+
+def test_transcrever_tempo_real_retorna_texto_do_chunk(
+    test_client_e_session: tuple[TestClient, sessionmaker[Session]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, session_factory = test_client_e_session
+    chamadas: list[tuple[bytes, str]] = []
+
+    def mock_transcrever_audio(
+        audio_bytes: bytes,
+        filename: str,
+        groq_client: Any = None,
+    ) -> str:
+        chamadas.append((audio_bytes, filename))
+        return "Estou com dor de cabeça desde ontem."
+
+    def falhar_se_pipeline_chamado(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("Pipeline completo não deve rodar na transcrição ao vivo.")
+
+    monkeypatch.setattr(consultas_router, "transcrever_audio", mock_transcrever_audio)
+    monkeypatch.setattr(
+        orquestrador_service, "transcrever_e_diarizar_audio", falhar_se_pipeline_chamado
+    )
+
+    resposta = client.post(
+        "/api/consultas/transcrever-tempo-real",
+        files={"audio": ("trecho-1.webm", b"chunk-de-audio", "audio/webm")},
+    )
+    assert resposta.status_code == 200
+    assert resposta.json() == {"texto": "Estou com dor de cabeça desde ontem."}
+    assert chamadas == [(b"chunk-de-audio", "trecho-1.webm")]
+
+    # Chunk vazio devolve texto vazio sem acionar o provedor STT
+    resposta_vazia = client.post(
+        "/api/consultas/transcrever-tempo-real",
+        files={"audio": ("vazio.webm", b"", "audio/webm")},
+    )
+    assert resposta_vazia.status_code == 200
+    assert resposta_vazia.json() == {"texto": ""}
+    assert len(chamadas) == 1
+
+    # Rota estática não colide com /{uuid} nem persiste consultas
+    with session_factory() as db:
+        assert db.query(ConsultaDB).count() == 0
+
+
+def test_transcrever_audio_servico_leve_sem_diarizacao() -> None:
+    class _Transcricoes:
+        def __init__(self) -> None:
+            self.kwargs: dict[str, Any] = {}
+
+        def create(self, **kwargs: Any) -> str:
+            self.kwargs = kwargs
+            return "  Tenho   alergia a dipirona.  "
+
+    class _GroqFake:
+        def __init__(self) -> None:
+            self.audio = type("Audio", (), {"transcriptions": _Transcricoes()})()
+
+    groq_fake = _GroqFake()
+    texto = transcricao_service.transcrever_audio(
+        b"bytes", "trecho.webm", groq_client=groq_fake
+    )
+    assert texto == "Tenho alergia a dipirona."
+    assert groq_fake.audio.transcriptions.kwargs["model"] == "whisper-large-v3-turbo"
+    assert groq_fake.audio.transcriptions.kwargs["language"] == "pt"
+
+    assert transcricao_service.transcrever_audio(b"", "x.webm", groq_client=groq_fake) == ""
+    assert transcricao_service.limpar_texto_tempo_real(
+        "Legendas pela comunidade Amara.org"
+    ) == ""
+
+
+def test_migracao_sqlite_adiciona_acessibilidade_libras(tmp_path: Path) -> None:
+    legacy_db = tmp_path / "legacy_libras.db"
+    legacy_engine = create_engine(
+        f"sqlite:///{legacy_db}",
+        connect_args={"check_same_thread": False},
+    )
+    try:
+        with legacy_engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE consultas (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        uuid VARCHAR NOT NULL UNIQUE,
+                        status VARCHAR NOT NULL,
+                        paciente_nome VARCHAR NOT NULL,
+                        paciente_cpf VARCHAR(11),
+                        paciente_whatsapp VARCHAR NOT NULL,
+                        consentimento_lgpd BOOLEAN NOT NULL,
+                        criado_em DATETIME,
+                        expira_em DATETIME,
+                        transcricao_json JSON NOT NULL,
+                        anamnese_json JSON NOT NULL,
+                        perguntas_sugeridas_json JSON NOT NULL,
+                        sugestoes_aprovadas_json JSON NOT NULL,
+                        sugestoes_bloqueadas_json JSON NOT NULL,
+                        documento_paciente_json JSON NOT NULL
+                    )
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO consultas (
+                        uuid, status, paciente_nome, paciente_whatsapp, consentimento_lgpd,
+                        transcricao_json, anamnese_json, perguntas_sugeridas_json,
+                        sugestoes_aprovadas_json, sugestoes_bloqueadas_json, documento_paciente_json
+                    ) VALUES (
+                        'uuid-legado-libras', 'APROVADA', 'Paciente Antigo', '5579999999999', 1,
+                        '{}', '{"queixa_principal": "Tosse"}', '[]', '[]', '[]', '{}'
+                    )
+                    """
+                )
+            )
+
+        init_db(legacy_engine)
+        init_db(legacy_engine)
+
+        with legacy_engine.connect() as conn:
+            colunas = {
+                row[1]
+                for row in conn.execute(text("PRAGMA table_info(consultas)")).fetchall()
+            }
+            assert "acessibilidade_libras" in colunas
+
+            registro = conn.execute(
+                text(
+                    "SELECT paciente_nome, acessibilidade_libras FROM consultas "
+                    "WHERE uuid = 'uuid-legado-libras'"
+                )
+            ).fetchone()
+            assert registro is not None
+            assert registro[0] == "Paciente Antigo"
+            assert registro[1] == 0
+    finally:
+        legacy_engine.dispose()
 

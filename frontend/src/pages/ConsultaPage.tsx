@@ -1,7 +1,9 @@
 import {
   AlertCircle,
   ArrowRight,
+  Captions,
   FileAudio,
+  Hand,
   Info,
   Mic,
   Pause,
@@ -24,9 +26,22 @@ import {
 } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { HeaderVerbis } from "../components/HeaderVerbis";
+import {
+  PainelLegendasAoVivo,
+  ROTULO_STATUS_VLIBRAS,
+} from "../components/PainelLegendasAoVivo";
 import { PainelArquiteturaVerbis } from "../components/PainelArquiteturaVerbis";
 import { PipelineProgressoModal } from "../components/PipelineProgressoModal";
 import { RevisaoMedicaPanel } from "../components/RevisaoMedicaPanel";
+import {
+  type StatusVLibras,
+  VLibrasController,
+} from "../components/VLibrasController";
+import {
+  type FraseTranscritaAoVivo,
+  navegadorSuportaLegendaInstantanea,
+  useTranscricaoTempoReal,
+} from "../hooks/useTranscricaoTempoReal";
 import {
   ApiError,
   formatarCpf,
@@ -96,6 +111,15 @@ export function ConsultaPage() {
   const [pacienteCpf, setPacienteCpf] = useState("");
   const [pacienteWhatsapp, setPacienteWhatsapp] = useState("");
   const [consentimentoLgpd, setConsentimentoLgpd] = useState(false);
+  const [acessibilidadeLibras, setAcessibilidadeLibras] = useState(false);
+
+  // Acessibilidade em Libras: última frase enviada ao avatar VLibras
+  const [ultimaFraseLibras, setUltimaFraseLibras] = useState<{
+    texto: string;
+    chave: string;
+    fraseId: string;
+  } | null>(null);
+  const [statusVLibras, setStatusVLibras] = useState<StatusVLibras>("inativo");
 
   // Passo 2 — Captura de Áudio Real
   const [abaCaptura, setAbaCaptura] = useState<AbaCaptura>("microfone");
@@ -130,6 +154,46 @@ export function ConsultaPage() {
     mimeType: "",
     extensao: "webm",
   });
+
+  const etapa: 1 | 2 = consultaAtual || carregandoConsultaUrl ? 2 : 1;
+  const suportaLegendaInstantanea = useMemo(
+    () => navegadorSuportaLegendaInstantanea(),
+    []
+  );
+
+  // Motor híbrido de legendas: roda SOMENTE com Libras ativo e gravação em curso
+  const obterStreamGravacao = useCallback(() => streamRef.current, []);
+  const handleFraseFinalizada = useCallback((frase: FraseTranscritaAoVivo) => {
+    setUltimaFraseLibras({
+      texto: frase.texto,
+      chave: frase.id,
+      fraseId: frase.id,
+    });
+  }, []);
+  const {
+    frasesTranscritasAoVivo,
+    textoParcialAoVivo,
+    modo: modoLegendaAoVivo,
+    aviso: avisoLegendaAoVivo,
+    parar: pararLegendasAoVivo,
+    limpar: limparLegendasAoVivo,
+  } = useTranscricaoTempoReal({
+    ativo:
+      acessibilidadeLibras && estadoGravacao === "gravando" && etapa === 1,
+    obterStream: obterStreamGravacao,
+    onFraseFinalizada: handleFraseFinalizada,
+  });
+
+  const sinalizarFraseNovamente = useCallback(
+    (frase: FraseTranscritaAoVivo) => {
+      setUltimaFraseLibras({
+        texto: frase.texto,
+        chave: `${frase.id}-${Date.now()}`,
+        fraseId: frase.id,
+      });
+    },
+    []
+  );
 
   const whatsappLimpo = useMemo(
     () => extrairDigitos(pacienteWhatsapp),
@@ -188,6 +252,9 @@ export function ConsultaPage() {
     consultaAbortRef.current = null;
     consultaAtualUuidRef.current = null;
 
+    pararLegendasAoVivo();
+    limparLegendasAoVivo();
+
     descartandoRef.current = true;
     if (
       mediaRecorderRef.current &&
@@ -202,6 +269,8 @@ export function ConsultaPage() {
     setPacienteCpf("");
     setPacienteWhatsapp("");
     setConsentimentoLgpd(false);
+    setAcessibilidadeLibras(false);
+    setUltimaFraseLibras(null);
     setAbaCaptura("microfone");
     setEstadoGravacao("ocioso");
     setSegundosGravacao(0);
@@ -211,7 +280,7 @@ export function ConsultaPage() {
     setProcessando(false);
     setCarregandoConsultaUrl(false);
     setErroGeral(null);
-  }, [liberarMicrofone]);
+  }, [liberarMicrofone, pararLegendasAoVivo, limparLegendasAoVivo]);
 
   // Limpa recursos de áudio e requisições em andamento ao desmontar
   useEffect(() => {
@@ -309,7 +378,9 @@ export function ConsultaPage() {
         formData.append("consentimento_lgpd", String(consentimentoLgpd));
         formData.append("audio", arquivo, arquivo.name);
 
-        const dados = await processarAudio(formData);
+        const dados = await processarAudio(formData, {
+          acessibilidadeLibras,
+        });
         navegandoParaNovaRef.current = false;
         consultaAtualUuidRef.current = dados.uuid;
         setConsultaAtual(dados);
@@ -324,7 +395,14 @@ export function ConsultaPage() {
         setProcessando(false);
       }
     },
-    [consentimentoLgpd, cpfLimpo, navigate, pacienteNome, whatsappLimpo]
+    [
+      acessibilidadeLibras,
+      consentimentoLgpd,
+      cpfLimpo,
+      navigate,
+      pacienteNome,
+      whatsappLimpo,
+    ]
   );
 
   // Controles de Gravação ao Vivo (MediaRecorder)
@@ -357,6 +435,8 @@ export function ConsultaPage() {
       mediaRecorderRef.current = recorder;
       chunksRef.current = [];
       descartandoRef.current = false;
+      limparLegendasAoVivo();
+      setUltimaFraseLibras(null);
 
       recorder.ondataavailable = (event: BlobEvent) => {
         if (event.data && event.data.size > 0) {
@@ -444,6 +524,9 @@ export function ConsultaPage() {
   };
 
   const descartarGravacao = () => {
+    pararLegendasAoVivo();
+    limparLegendasAoVivo();
+    setUltimaFraseLibras(null);
     descartandoRef.current = true;
     const recorder = mediaRecorderRef.current;
     if (recorder && recorder.state !== "inactive") {
@@ -456,6 +539,7 @@ export function ConsultaPage() {
   };
 
   const encerrarEProcessarGravacao = () => {
+    pararLegendasAoVivo();
     descartandoRef.current = false;
     const recorder = mediaRecorderRef.current;
     if (recorder && recorder.state !== "inactive") {
@@ -510,7 +594,7 @@ export function ConsultaPage() {
 
       <PipelineProgressoModal visivel={processando} modo={modoProcessamento} />
 
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8 print:max-w-none print:p-0">
+      <main className="vlibras-ignore mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8 print:max-w-none print:p-0">
         {/* Cabeçalho contextual da página */}
         <div className="no-print mb-6 flex flex-col gap-3 sm:mb-8 sm:flex-row sm:items-end sm:justify-between">
           <div>
@@ -752,6 +836,88 @@ export function ConsultaPage() {
                     </label>
                   </div>
 
+                  {/* Card opcional: Acessibilidade em Libras (Task 25) */}
+                  <div className="mt-3">
+                    <label
+                      htmlFor="acessibilidade-libras"
+                      className={`flex min-h-[48px] cursor-pointer items-start gap-3.5 rounded-xl border p-4 transition-colors has-[:disabled]:cursor-not-allowed has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#0D9488]/40 ${
+                        acessibilidadeLibras
+                          ? "border-[#99F6E4] bg-[#F0FDFA]"
+                          : "border-slate-200 bg-white hover:border-slate-300"
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`hidden h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors sm:flex ${
+                          acessibilidadeLibras
+                            ? "bg-[#0D9488] text-white"
+                            : "bg-[#0D9488]/10 text-[#0D9488]"
+                        }`}
+                      >
+                        <Hand className="h-5 w-5" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="text-sm font-semibold text-slate-900">
+                            Atendimento com Acessibilidade em Libras (Transcrição
+                            ao Vivo + Avatar VLibras)
+                          </span>
+                          <span className="text-xs text-slate-400">Opcional</span>
+                        </div>
+                        <p
+                          id="acessibilidade-libras-descricao"
+                          className="mt-1 text-xs leading-relaxed text-slate-600 sm:text-sm"
+                        >
+                          Ativa legendas em tempo real durante a gravação e
+                          habilita o intérprete virtual VLibras nesta consulta e
+                          no documento final do paciente.
+                        </p>
+                        {acessibilidadeLibras ? (
+                          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs text-teal-900">
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#99F6E4] bg-white px-2 py-0.5 font-medium">
+                              <Captions className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              {suportaLegendaInstantanea
+                                ? "Legenda instantânea do navegador"
+                                : "Legenda por trechos de 5 s via servidor"}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full border bg-white px-2 py-0.5 font-medium ${
+                                statusVLibras === "erro"
+                                  ? "border-[#FECACA] text-[#DC2626]"
+                                  : "border-[#99F6E4]"
+                              }`}
+                            >
+                              <Hand className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              {ROTULO_STATUS_VLIBRAS[statusVLibras]}
+                            </span>
+                          </div>
+                        ) : null}
+                      </div>
+                      <span className="relative mt-1.5 inline-flex shrink-0">
+                        <input
+                          id="acessibilidade-libras"
+                          type="checkbox"
+                          role="switch"
+                          checked={acessibilidadeLibras}
+                          onChange={(e) =>
+                            setAcessibilidadeLibras(e.target.checked)
+                          }
+                          disabled={estadoGravacao !== "ocioso" || processando}
+                          aria-describedby="acessibilidade-libras-descricao"
+                          className="peer sr-only"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="block h-7 w-12 rounded-full bg-slate-300 transition-colors peer-checked:bg-[#0D9488] peer-disabled:opacity-50"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute top-1 left-1 h-5 w-5 rounded-full bg-white shadow-sm transition-transform peer-checked:translate-x-5"
+                        />
+                      </span>
+                    </label>
+                  </div>
+
                   {/* Alerta orientativo discreto enquanto guardrail estiver travado */}
                   {!podeIniciarAtendimento ? (
                     <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3 text-xs text-amber-900">
@@ -989,6 +1155,19 @@ export function ConsultaPage() {
                           </div>
                         </div>
                       )}
+
+                      {acessibilidadeLibras && estadoGravacao !== "ocioso" ? (
+                        <PainelLegendasAoVivo
+                          frases={frasesTranscritasAoVivo}
+                          textoParcial={textoParcialAoVivo}
+                          modo={modoLegendaAoVivo}
+                          aviso={avisoLegendaAoVivo}
+                          pausado={estadoGravacao === "pausado"}
+                          statusVLibras={statusVLibras}
+                          fraseEmSinalizacaoId={ultimaFraseLibras?.fraseId ?? null}
+                          onSinalizarFrase={sinalizarFraseNovamente}
+                        />
+                      ) : null}
                     </div>
                   ) : (
                     /* Conteúdo da Aba Upload de Áudio */
@@ -1102,6 +1281,13 @@ export function ConsultaPage() {
           </div>
         )}
       </main>
+
+      <VLibrasController
+        ativo={acessibilidadeLibras && etapa === 1}
+        textoParaSinalizar={ultimaFraseLibras?.texto ?? null}
+        chaveSinalizacao={ultimaFraseLibras?.chave ?? null}
+        onStatusChange={setStatusVLibras}
+      />
     </div>
   );
 }

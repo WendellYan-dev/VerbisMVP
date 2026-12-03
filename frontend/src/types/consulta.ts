@@ -192,6 +192,7 @@ export interface ConsultaResumoItem {
   status: StatusConsulta;
   queixa_principal: string;
   criado_em: string;
+  acessibilidade_libras?: boolean;
 }
 
 export interface ConsultasPaginadasResponse {
@@ -208,6 +209,7 @@ export interface ProcessarSimulacaoRequest {
   paciente_whatsapp: string;
   consentimento_lgpd: boolean;
   caso_id: string;
+  acessibilidade_libras?: boolean;
 }
 
 export interface AprovacaoMedicaRequest {
@@ -223,6 +225,7 @@ export interface ConsultaProcessadaResponse {
   paciente_cpf?: string | null;
   paciente_whatsapp: string;
   consentimento_lgpd: boolean;
+  acessibilidade_libras?: boolean;
   criado_em: string;
   expira_em: string | null;
   transcricao: TranscricaoDiarizada;
@@ -233,11 +236,16 @@ export interface ConsultaProcessadaResponse {
   documento_paciente: DocumentoPaciente;
 }
 
+export interface TranscricaoTempoRealResponse {
+  texto: string;
+}
+
 export interface DocumentoPacientePublicoResponse {
   uuid: string;
   status: "APROVADA";
   paciente_nome: string;
   paciente_cpf?: string | null;
+  acessibilidade_libras?: boolean;
   criado_em: string;
   expira_em: string;
   anamnese?: AnamneseEstruturada | null;

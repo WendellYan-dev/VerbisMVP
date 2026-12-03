@@ -4,6 +4,7 @@ import {
   Check,
   Clock,
   Copy,
+  Hand,
   MessageCircle,
   Printer,
   RefreshCw,
@@ -12,7 +13,15 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { FichaAnamneseDocumento } from "../components/FichaAnamneseDocumento";
+import {
+  type BlocoLibrasId,
+  FichaAnamneseDocumento,
+} from "../components/FichaAnamneseDocumento";
+import { ROTULO_STATUS_VLIBRAS } from "../components/PainelLegendasAoVivo";
+import {
+  type StatusVLibras,
+  VLibrasController,
+} from "../components/VLibrasController";
 import { ApiError, obterConsulta } from "../services/api";
 import type { ConsultaProcessadaResponse } from "../types/consulta";
 
@@ -49,6 +58,12 @@ export function PacienteDocumentoPage() {
     null
   );
   const [linkCopiado, setLinkCopiado] = useState(false);
+  const [textoBlocoLibras, setTextoBlocoLibras] = useState<{
+    bloco: BlocoLibrasId;
+    texto: string;
+    chave: number;
+  } | null>(null);
+  const [statusVLibras, setStatusVLibras] = useState<StatusVLibras>("inativo");
 
   const carregarDocumento = useCallback(async () => {
     if (!uuid) {
@@ -102,6 +117,19 @@ export function PacienteDocumentoPage() {
     const base = numero ? `https://wa.me/${numero}` : "https://wa.me/";
     return `${base}?text=${encodeURIComponent(mensagem)}`;
   }, [consulta, urlAtual]);
+
+  const documentoLiberado = Boolean(
+    consulta && consulta.status === "APROVADA" && !documentoExpirado
+  );
+  const librasAtivo =
+    documentoLiberado && Boolean(consulta?.acessibilidade_libras);
+
+  const handleVerEmLibras = useCallback(
+    (bloco: BlocoLibrasId, texto: string) => {
+      setTextoBlocoLibras({ bloco, texto, chave: Date.now() });
+    },
+    []
+  );
 
   const handleImprimirPdf = () => {
     window.print();
@@ -331,7 +359,40 @@ export function PacienteDocumentoPage() {
               </div>
             </section>
 
-       
+            {librasAtivo ? (
+              <section
+                aria-label="Acessibilidade em Libras"
+                className="no-print mx-auto flex max-w-[210mm] flex-col gap-2 rounded-2xl border border-[#99F6E4] bg-[#F0FDFA] p-4 text-sm text-teal-950 sm:flex-row sm:items-center sm:justify-between sm:p-5"
+              >
+                <div className="flex items-start gap-3">
+                  <span
+                    aria-hidden="true"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#0D9488] text-white"
+                  >
+                    <Hand className="h-5 w-5" />
+                  </span>
+                  <div>
+                    <h2 className="text-sm font-bold text-[#0B3B60]">
+                      Este documento tem intérprete em Libras
+                    </h2>
+                    <p className="mt-0.5 text-xs leading-relaxed text-teal-900 sm:text-sm">
+                      Toque em “Ver em Libras” em cada parte do documento para o
+                      avatar VLibras sinalizar o conteúdo.
+                    </p>
+                  </div>
+                </div>
+                <span
+                  role="status"
+                  className={`inline-flex shrink-0 items-center gap-1.5 self-start rounded-full border bg-white px-2.5 py-1 text-xs font-medium sm:self-auto ${
+                    statusVLibras === "erro"
+                      ? "border-[#FECACA] text-[#DC2626]"
+                      : "border-[#99F6E4] text-teal-900"
+                  }`}
+                >
+                  {ROTULO_STATUS_VLIBRAS[statusVLibras]}
+                </span>
+              </section>
+            ) : null}
 
             {/* Ficha A4 Padronizada com os 4 blocos data-libras-block */}
             <FichaAnamneseDocumento
@@ -345,10 +406,19 @@ export function PacienteDocumentoPage() {
               anamnese={consulta.anamnese}
               documentoPaciente={consulta.documento_paciente}
               incluirAtributosLibras
+              onVerEmLibras={librasAtivo ? handleVerEmLibras : undefined}
+              blocoLibrasAtivo={librasAtivo ? (textoBlocoLibras?.bloco ?? null) : null}
             />
           </div>
         )}
       </main>
+
+      <VLibrasController
+        ativo={librasAtivo}
+        textoParaSinalizar={textoBlocoLibras?.texto ?? null}
+        chaveSinalizacao={textoBlocoLibras?.chave ?? null}
+        onStatusChange={setStatusVLibras}
+      />
     </div>
   );
 }

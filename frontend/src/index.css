@@ -64,6 +64,44 @@
   display: none;
 }
 
+/* VLibras (Task 26): widget só existe/aparece em consultas com acessibilidade */
+html.verbis-vlibras-desativado #vlibras-access-wrapper,
+html.verbis-vlibras-desativado #vlibras-app-root,
+html.verbis-vlibras-desativado [vw] {
+  display: none !important;
+}
+
+.verbis-vlibras-gatilho {
+  position: fixed;
+  top: 0;
+  left: -10000px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+@keyframes verbis-caret {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.15;
+  }
+}
+
+.verbis-legenda-caret {
+  animation: verbis-caret 1s steps(2, start) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .verbis-legenda-caret {
+    animation: none;
+  }
+}
+
 @media print {
   @page {
     size: A4 portrait;
@@ -80,7 +118,11 @@
     print-color-adjust: exact;
   }
 
-  .no-print {
+  .no-print,
+  #vlibras-access-wrapper,
+  #vlibras-app-root,
+  [vw],
+  .verbis-vlibras-gatilho {
     display: none !important;
   }
 

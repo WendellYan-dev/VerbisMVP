@@ -34,6 +34,13 @@ def init_db(bind_engine: Engine | None = None) -> None:
                 conn.execute(
                     text("ALTER TABLE consultas ADD COLUMN paciente_cpf VARCHAR(11)")
                 )
+            if colunas and "acessibilidade_libras" not in colunas:
+                conn.execute(
+                    text(
+                        "ALTER TABLE consultas ADD COLUMN acessibilidade_libras "
+                        "BOOLEAN NOT NULL DEFAULT 0"
+                    )
+                )
             if colunas:
                 conn.execute(
                     text(

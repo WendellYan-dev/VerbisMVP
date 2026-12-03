@@ -562,6 +562,7 @@ async def reavaliar_consulta_com_respostas(
         paciente_cpf=consulta.paciente_cpf,
         paciente_whatsapp=consulta.paciente_whatsapp,
         consentimento_lgpd=consulta.consentimento_lgpd,
+        acessibilidade_libras=bool(consulta.acessibilidade_libras),
         criado_em=_garantir_utc(consulta.criado_em),
         expira_em=_garantir_utc(consulta.expira_em),
         transcricao=transcricao,

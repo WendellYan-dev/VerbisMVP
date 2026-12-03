@@ -1,4 +1,4 @@
-import { ShieldCheck } from "lucide-react";
+import { Hand, ShieldCheck } from "lucide-react";
 import { formatarCpf } from "../services/api";
 import type {
   AnamneseEstruturada,
@@ -18,7 +18,16 @@ export interface FichaAnamneseDocumentoProps {
   anamnese?: AnamneseEstruturada | null;
   documentoPaciente: DocumentoPaciente;
   incluirAtributosLibras?: boolean;
+  /** Quando informado (consulta com Libras), exibe botões "Ver em Libras" (.no-print). */
+  onVerEmLibras?: (bloco: BlocoLibrasId, texto: string) => void;
+  blocoLibrasAtivo?: BlocoLibrasId | null;
 }
+
+export type BlocoLibrasId =
+  | "resumo-clinico"
+  | "orientacoes-paciente"
+  | "exames-solicitados"
+  | "prescricao-aprovada";
 
 const VALORES_NAO_INFORMADOS = new Set([
   "",
@@ -175,6 +184,37 @@ function LinhaSimNao({
   );
 }
 
+function BotaoVerEmLibras({
+  bloco,
+  rotuloBloco,
+  texto,
+  ativo,
+  onVerEmLibras,
+}: {
+  bloco: BlocoLibrasId;
+  rotuloBloco: string;
+  texto: string;
+  ativo: boolean;
+  onVerEmLibras: (bloco: BlocoLibrasId, texto: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onVerEmLibras(bloco, texto)}
+      aria-label={`Ver ${rotuloBloco} em Libras`}
+      aria-pressed={ativo}
+      className={`no-print vlibras-ignore inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D9488] ${
+        ativo
+          ? "border-[#0D9488] bg-[#0D9488] text-white"
+          : "border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E] hover:border-[#0D9488] hover:bg-[#CCFBF1]"
+      }`}
+    >
+      <Hand className="h-4 w-4 shrink-0" aria-hidden="true" />
+      {ativo ? "Ver de novo em Libras" : "Ver em Libras"}
+    </button>
+  );
+}
+
 function LinhasPautadas({ quantidade = 3 }: { quantidade?: number }) {
   return (
     <div className="space-y-4 pt-1" aria-hidden="true">
@@ -196,6 +236,8 @@ export function FichaAnamneseDocumento({
   anamnese,
   documentoPaciente,
   incluirAtributosLibras = false,
+  onVerEmLibras,
+  blocoLibrasAtivo = null,
 }: FichaAnamneseDocumentoProps) {
   const ficha = anamnese?.ficha_complementar ?? null;
 
@@ -267,6 +309,22 @@ export function FichaAnamneseDocumento({
     Boolean(orientacoesTexto) ||
     examesSolicitados.length > 0 ||
     prescricaoAprovada.length > 0;
+
+  const exibirBotoesLibras = incluirAtributosLibras && Boolean(onVerEmLibras);
+  const textoLibrasResumo = blocosObservacoes
+    .map((bloco) => `${bloco.rotulo}: ${bloco.texto}`)
+    .join("\n");
+  const textoLibrasOrientacoes = orientacoesTexto
+    ? `Orientações ao paciente: ${orientacoesTexto}`
+    : "";
+  const textoLibrasExames =
+    examesSolicitados.length > 0
+      ? `Exames solicitados: ${examesSolicitados.join("; ")}.`
+      : "Nenhum exame complementar solicitado nesta consulta.";
+  const textoLibrasPrescricao =
+    prescricaoAprovada.length > 0
+      ? `Prescrição aprovada: ${prescricaoAprovada.join("; ")}.`
+      : "Nenhuma prescrição medicamentosa incluída neste documento.";
 
   return (
     <article className="ficha-a4-container mx-auto w-full max-w-[210mm] rounded-2xl border border-slate-300 bg-white p-5 text-slate-900 shadow-sm sm:p-8 print:p-0">
@@ -661,9 +719,20 @@ export function FichaAnamneseDocumento({
           data-libras-block={incluirAtributosLibras ? "resumo-clinico" : undefined}
           className="print-break-avoid rounded-lg border border-slate-300 p-3.5"
         >
-          <h2 className="mb-2 border-b border-slate-200 pb-1 text-xs font-bold text-[#0B3B60] sm:text-[13px]">
-            5°) Observações Gerais
-          </h2>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-1">
+            <h2 className="text-xs font-bold text-[#0B3B60] sm:text-[13px]">
+              5°) Observações Gerais
+            </h2>
+            {exibirBotoesLibras && onVerEmLibras && textoLibrasResumo ? (
+              <BotaoVerEmLibras
+                bloco="resumo-clinico"
+                rotuloBloco="o resumo clínico"
+                texto={textoLibrasResumo}
+                ativo={blocoLibrasAtivo === "resumo-clinico"}
+                onVerEmLibras={onVerEmLibras}
+              />
+            ) : null}
+          </div>
 
           {blocosObservacoes.length === 0 ? (
             <LinhasPautadas quantidade={3} />
@@ -709,9 +778,20 @@ export function FichaAnamneseDocumento({
                   incluirAtributosLibras ? "orientacoes-paciente" : undefined
                 }
               >
-                <p className="font-bold text-[#0B3B60]">
-                  Orientações ao paciente
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-bold text-[#0B3B60]">
+                    Orientações ao paciente
+                  </p>
+                  {exibirBotoesLibras && onVerEmLibras && textoLibrasOrientacoes ? (
+                    <BotaoVerEmLibras
+                      bloco="orientacoes-paciente"
+                      rotuloBloco="as orientações ao paciente"
+                      texto={textoLibrasOrientacoes}
+                      ativo={blocoLibrasAtivo === "orientacoes-paciente"}
+                      onVerEmLibras={onVerEmLibras}
+                    />
+                  ) : null}
+                </div>
                 {orientacoesTexto ? (
                   <p className="mt-0.5 whitespace-pre-line text-slate-800">
                     {orientacoesTexto}
@@ -727,7 +807,18 @@ export function FichaAnamneseDocumento({
                 }
                 className="border-t border-slate-200 pt-2"
               >
-                <p className="font-bold text-[#0B3B60]">Exames solicitados</p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-bold text-[#0B3B60]">Exames solicitados</p>
+                  {exibirBotoesLibras && onVerEmLibras ? (
+                    <BotaoVerEmLibras
+                      bloco="exames-solicitados"
+                      rotuloBloco="os exames solicitados"
+                      texto={textoLibrasExames}
+                      ativo={blocoLibrasAtivo === "exames-solicitados"}
+                      onVerEmLibras={onVerEmLibras}
+                    />
+                  ) : null}
+                </div>
                 {examesSolicitados.length > 0 ? (
                   <ul className="mt-1 list-disc space-y-0.5 pl-5 text-slate-900">
                     {examesSolicitados.map((exame, idx) => (
@@ -747,7 +838,18 @@ export function FichaAnamneseDocumento({
                 }
                 className="border-t border-slate-200 pt-2"
               >
-                <p className="font-bold text-[#0B3B60]">Prescrição aprovada</p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-bold text-[#0B3B60]">Prescrição aprovada</p>
+                  {exibirBotoesLibras && onVerEmLibras ? (
+                    <BotaoVerEmLibras
+                      bloco="prescricao-aprovada"
+                      rotuloBloco="a prescrição aprovada"
+                      texto={textoLibrasPrescricao}
+                      ativo={blocoLibrasAtivo === "prescricao-aprovada"}
+                      onVerEmLibras={onVerEmLibras}
+                    />
+                  ) : null}
+                </div>
                 {prescricaoAprovada.length > 0 ? (
                   <ul className="mt-1 list-disc space-y-0.5 pl-5 text-slate-900">
                     {prescricaoAprovada.map((med, idx) => (

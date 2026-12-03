@@ -212,6 +212,7 @@ class ConsultaResumoItem(BaseModel):
     status: Literal["AGUARDANDO_REVISAO", "APROVADA"]
     queixa_principal: str
     criado_em: datetime
+    acessibilidade_libras: bool = False
 
     @field_validator("paciente_cpf", mode="before")
     @classmethod
@@ -233,6 +234,7 @@ class ProcessarSimulacaoRequest(BaseModel):
     paciente_whatsapp: str
     consentimento_lgpd: bool
     caso_id: str
+    acessibilidade_libras: bool = False
 
     @field_validator("paciente_cpf", mode="before")
     @classmethod
@@ -253,6 +255,7 @@ class ConsultaProcessadaResponse(BaseModel):
     paciente_cpf: Optional[str] = None
     paciente_whatsapp: str
     consentimento_lgpd: bool
+    acessibilidade_libras: bool = False
     criado_em: datetime
     expira_em: Optional[datetime] = None
     transcricao: TranscricaoDiarizada
@@ -273,6 +276,7 @@ class DocumentoPacientePublicoResponse(BaseModel):
     status: Literal["APROVADA"]
     paciente_nome: str
     paciente_cpf: Optional[str] = None
+    acessibilidade_libras: bool = False
     criado_em: datetime
     expira_em: datetime
     anamnese: Optional[AnamneseEstruturada] = None
@@ -282,3 +286,7 @@ class DocumentoPacientePublicoResponse(BaseModel):
     @classmethod
     def _normalizar_cpf_publico(cls, valor: Optional[str]) -> Optional[str]:
         return validar_e_normalizar_cpf(valor)
+
+
+class TranscricaoTempoRealResponse(BaseModel):
+    texto: str
