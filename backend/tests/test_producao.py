@@ -18,16 +18,22 @@ from app.database import (
     [
         (
             "postgres://usuario:senha@ep-verbis.us-east-1.aws.neon.tech/verbis?sslmode=require",
-            "postgresql://usuario:senha@ep-verbis.us-east-1.aws.neon.tech/verbis?sslmode=require",
+            "postgresql+psycopg2://usuario:senha@ep-verbis.us-east-1.aws.neon.tech/verbis?sslmode=require",
         ),
         (
             "  postgresql://postgres:senha@db.exemplo.supabase.co:5432/postgres  ",
-            "postgresql://postgres:senha@db.exemplo.supabase.co:5432/postgres",
+            "postgresql+psycopg2://postgres:senha@db.exemplo.supabase.co:5432/postgres",
+        ),
+        (
+            "postgresql+psycopg://u:s@host/verbis",
+            "postgresql+psycopg://u:s@host/verbis",
         ),
         ("sqlite:///./verbis.db", "sqlite:///./verbis.db"),
     ],
 )
-def test_database_url_aceita_prefixo_postgres_legado(url: str, esperada: str) -> None:
+def test_database_url_usa_psycopg2_e_aceita_prefixo_legado(
+    url: str, esperada: str
+) -> None:
     assert normalizar_database_url(url) == esperada
 
 

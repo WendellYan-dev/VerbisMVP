@@ -8,13 +8,16 @@ from app.config import settings
 
 
 def normalizar_database_url(url: str) -> str:
-    """Aceita o prefixo legado "postgres://" (Neon, Supabase, Render, Heroku).
+    """Fixa o driver psycopg2 nas URLs do PostgreSQL sem driver explícito.
 
-    O SQLAlchemy 2 só reconhece "postgresql://"; o restante da URL é mantido.
+    Aceita o prefixo legado "postgres://" (Neon, Supabase, Render, Heroku).
+    Sem o "+psycopg2", versões novas do SQLAlchemy escolhem o driver psycopg 3,
+    que não está no requirements.txt. Um driver já informado na URL é mantido.
     """
     limpa = (url or "").strip()
-    if limpa.startswith("postgres://"):
-        return "postgresql://" + limpa[len("postgres://") :]
+    for prefixo in ("postgres://", "postgresql://"):
+        if limpa.startswith(prefixo):
+            return "postgresql+psycopg2://" + limpa[len(prefixo) :]
     return limpa
 
 
