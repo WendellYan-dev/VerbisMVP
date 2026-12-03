@@ -8,6 +8,7 @@ import {
   Mic,
   Pause,
   Play,
+  RotateCcw,
   ShieldCheck,
   Square,
   Trash2,
@@ -26,6 +27,10 @@ import {
 } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { HeaderVerbis } from "../components/HeaderVerbis";
+import {
+  CapturadorLibrasPaciente,
+  type CapturadorLibrasPacienteHandle,
+} from "../components/CapturadorLibrasPaciente";
 import {
   PainelLegendasAoVivo,
   ROTULO_STATUS_VLIBRAS,
@@ -49,10 +54,21 @@ import {
   obterConsulta,
   processarAudio,
 } from "../services/api";
-import type { ConsultaProcessadaResponse } from "../types/consulta";
+import type {
+  ConsultaProcessadaResponse,
+  TurnoLibrasPacienteAoVivo,
+  TurnoLibrasPacienteSerializado,
+} from "../types/consulta";
 
 type AbaCaptura = "microfone" | "upload";
 type EstadoGravacao = "ocioso" | "gravando" | "pausado";
+
+// Áudio (e respostas em Libras) de um envio que falhou: permite reprocessar
+// sem gravar a consulta de novo quando a IA está sobrecarregada.
+interface EnvioAudioPendente {
+  arquivo: File;
+  transcricaoLibrasPaciente?: string;
+}
 
 const EXTENSOES_AUDIO_ACEITAS = [".mp3", ".wav", ".ogg", ".m4a", ".webm"];
 const BARRAS_ONDA = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
@@ -121,6 +137,17 @@ export function ConsultaPage() {
   } | null>(null);
   const [statusVLibras, setStatusVLibras] = useState<StatusVLibras>("inativo");
 
+  // Diálogo bidirecional: respostas do paciente em Libras (câmera -> texto)
+  const [turnosLibrasPaciente, setTurnosLibrasPaciente] = useState<
+    TurnoLibrasPacienteAoVivo[]
+  >([]);
+  const [sessaoDialogoLibras, setSessaoDialogoLibras] = useState(0);
+  const sessaoDialogoLibrasRef = useRef(0);
+  const turnosLibrasRef = useRef<TurnoLibrasPacienteAoVivo[]>([]);
+  const contadorTurnosLibrasRef = useRef(0);
+  const inicioGravacaoRef = useRef(0);
+  const capturadorLibrasRef = useRef<CapturadorLibrasPacienteHandle | null>(null);
+
   // Passo 2 — Captura de Áudio Real
   const [abaCaptura, setAbaCaptura] = useState<AbaCaptura>("microfone");
   const [estadoGravacao, setEstadoGravacao] =
@@ -137,6 +164,8 @@ export function ConsultaPage() {
   >("audio");
   const [carregandoConsultaUrl, setCarregandoConsultaUrl] = useState(false);
   const [erroGeral, setErroGeral] = useState<string | null>(null);
+  const [envioPendente, setEnvioPendente] =
+    useState<EnvioAudioPendente | null>(null);
   const [consultaAtual, setConsultaAtual] =
     useState<ConsultaProcessadaResponse | null>(null);
 
@@ -194,6 +223,80 @@ export function ConsultaPage() {
     },
     []
   );
+
+  // Diálogo bidirecional ocupa a largura toda enquanto a gravação com Libras estiver ativa
+  const dialogoLibrasVisivel =
+    acessibilidadeLibras && estadoGravacao !== "ocioso" && etapa === 1;
+
+  // Última fala do médico: contexto para interpretar a resposta em Libras
+  const ultimaFalaMedico =
+    frasesTranscritasAoVivo.length > 0
+      ? frasesTranscritasAoVivo[frasesTranscritasAoVivo.length - 1].texto
+      : null;
+
+  const novaSessaoDialogoLibras = useCallback(() => {
+    sessaoDialogoLibrasRef.current += 1;
+    setSessaoDialogoLibras(sessaoDialogoLibrasRef.current);
+    turnosLibrasRef.current = [];
+    setTurnosLibrasPaciente([]);
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  }, []);
+
+  // Recriado a cada sessão: respostas atrasadas de uma consulta descartada são ignoradas
+  const handleSinalTranscrito = useCallback(
+    (texto: string, contextoMedico: string | null) => {
+      if (sessaoDialogoLibrasRef.current !== sessaoDialogoLibras) return;
+      const limpo = texto.replace(/\s+/g, " ").trim();
+      if (!limpo) return;
+      const agora = Date.now();
+      const contexto = contextoMedico?.trim() || null;
+      // Uma mesma sequência dividida em duas rajadas não vira resposta duplicada
+      const anterior = turnosLibrasRef.current[turnosLibrasRef.current.length - 1];
+      if (
+        anterior &&
+        anterior.textoOriginal.toLowerCase() === limpo.toLowerCase() &&
+        anterior.contextoMedico === contexto &&
+        agora - anterior.criadoEm < 8000
+      ) {
+        return;
+      }
+      contadorTurnosLibrasRef.current += 1;
+      const turno: TurnoLibrasPacienteAoVivo = {
+        id: `paciente-${agora}-${contadorTurnosLibrasRef.current}`,
+        texto: limpo,
+        textoOriginal: limpo,
+        contextoMedico: contexto,
+        criadoEm: agora,
+        editado: false,
+      };
+      turnosLibrasRef.current = [...turnosLibrasRef.current, turno];
+      setTurnosLibrasPaciente(turnosLibrasRef.current);
+    },
+    [sessaoDialogoLibras]
+  );
+
+  const handleEditarTurnoPaciente = useCallback((id: string, texto: string) => {
+    turnosLibrasRef.current = turnosLibrasRef.current.map((turno) =>
+      turno.id === id
+        ? { ...turno, texto, editado: texto !== turno.textoOriginal }
+        : turno
+    );
+    setTurnosLibrasPaciente(turnosLibrasRef.current);
+  }, []);
+
+  // Ao encerrar: serializa as respostas em Libras para o pipeline da anamnese
+  const serializarTurnosLibras = useCallback((): string | undefined => {
+    const turnos = turnosLibrasRef.current;
+    if (turnos.length === 0) return undefined;
+    const serializados: TurnoLibrasPacienteSerializado[] = turnos.map((turno) => ({
+      texto: turno.texto,
+      contexto_medico: turno.contextoMedico,
+      registrado_em_ms: Math.max(0, turno.criadoEm - inicioGravacaoRef.current),
+    }));
+    return JSON.stringify(serializados);
+  }, []);
 
   const whatsappLimpo = useMemo(
     () => extrairDigitos(pacienteWhatsapp),
@@ -254,6 +357,7 @@ export function ConsultaPage() {
 
     pararLegendasAoVivo();
     limparLegendasAoVivo();
+    novaSessaoDialogoLibras();
 
     descartandoRef.current = true;
     if (
@@ -280,7 +384,13 @@ export function ConsultaPage() {
     setProcessando(false);
     setCarregandoConsultaUrl(false);
     setErroGeral(null);
-  }, [liberarMicrofone, pararLegendasAoVivo, limparLegendasAoVivo]);
+    setEnvioPendente(null);
+  }, [
+    liberarMicrofone,
+    pararLegendasAoVivo,
+    limparLegendasAoVivo,
+    novaSessaoDialogoLibras,
+  ]);
 
   // Limpa recursos de áudio e requisições em andamento ao desmontar
   useEffect(() => {
@@ -364,7 +474,7 @@ export function ConsultaPage() {
   }, [uuidRota, resetarEstadoConsulta, navigate]);
 
   const enviarFormDataAudio = useCallback(
-    async (arquivo: File) => {
+    async (arquivo: File, transcricaoLibrasPaciente?: string) => {
       setErroGeral(null);
       setModoProcessamento("audio");
       setProcessando(true);
@@ -380,9 +490,14 @@ export function ConsultaPage() {
 
         const dados = await processarAudio(formData, {
           acessibilidadeLibras,
+          transcricao_libras_paciente:
+            acessibilidadeLibras && transcricaoLibrasPaciente
+              ? transcricaoLibrasPaciente
+              : undefined,
         });
         navegandoParaNovaRef.current = false;
         consultaAtualUuidRef.current = dados.uuid;
+        setEnvioPendente(null);
         setConsultaAtual(dados);
         navigate(`/consulta/${dados.uuid}`);
       } catch (err) {
@@ -390,6 +505,8 @@ export function ConsultaPage() {
           err instanceof ApiError
             ? err.detail
             : "Falha ao processar o áudio da consulta. Confirme se o backend local está ativo.";
+        // Mantém a gravação para reprocessar sem pedir que a consulta seja refeita
+        setEnvioPendente({ arquivo, transcricaoLibrasPaciente });
         setErroGeral(msg);
       } finally {
         setProcessando(false);
@@ -437,6 +554,8 @@ export function ConsultaPage() {
       descartandoRef.current = false;
       limparLegendasAoVivo();
       setUltimaFraseLibras(null);
+      novaSessaoDialogoLibras();
+      inicioGravacaoRef.current = Date.now();
 
       recorder.ondataavailable = (event: BlobEvent) => {
         if (event.data && event.data.size > 0) {
@@ -472,7 +591,12 @@ export function ConsultaPage() {
           `consulta-${Date.now()}.${extensao}`,
           { type: tipoFinal }
         );
-        void enviarFormDataAudio(arquivoGravado);
+
+        // Com Libras, inclui as respostas soletradas pelo paciente
+        void enviarFormDataAudio(
+          arquivoGravado,
+          acessibilidadeLibras ? serializarTurnosLibras() : undefined
+        );
       };
 
       recorder.start(1000);
@@ -527,6 +651,7 @@ export function ConsultaPage() {
     pararLegendasAoVivo();
     limparLegendasAoVivo();
     setUltimaFraseLibras(null);
+    novaSessaoDialogoLibras();
     descartandoRef.current = true;
     const recorder = mediaRecorderRef.current;
     if (recorder && recorder.state !== "inactive") {
@@ -540,6 +665,8 @@ export function ConsultaPage() {
 
   const encerrarEProcessarGravacao = () => {
     pararLegendasAoVivo();
+    // Entrega a resposta que o paciente ainda estava soletrando
+    capturadorLibrasRef.current?.finalizarSequenciaAtual();
     descartandoRef.current = false;
     const recorder = mediaRecorderRef.current;
     if (recorder && recorder.state !== "inactive") {
@@ -582,6 +709,33 @@ export function ConsultaPage() {
     void enviarFormDataAudio(arquivoUpload);
   };
 
+  const reprocessarEnvioPendente = () => {
+    if (!envioPendente || processando) return;
+    void enviarFormDataAudio(
+      envioPendente.arquivo,
+      envioPendente.transcricaoLibrasPaciente
+    );
+  };
+
+  const descartarEnvioPendente = () => {
+    setEnvioPendente(null);
+    setErroGeral(null);
+  };
+
+  // A falha costuma acontecer com a página rolada até a gravação: traz o aviso
+  // (e o botão de reprocessar) para a vista do médico.
+  const alertaErroRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!erroGeral || !envioPendente) return;
+    const reduzirMovimento =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    alertaErroRef.current?.scrollIntoView({
+      behavior: reduzirMovimento ? "auto" : "smooth",
+      block: "center",
+    });
+  }, [erroGeral, envioPendente]);
+
   const extensaoArquivoUpload = useMemo(() => {
     if (!arquivoUpload) return "";
     const partes = arquivoUpload.name.split(".");
@@ -614,21 +768,58 @@ export function ConsultaPage() {
         {/* Erro global amigável */}
         {erroGeral ? (
           <div
+            ref={alertaErroRef}
             role="alert"
-            className="mb-6 flex items-start justify-between gap-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-4 text-sm text-[#DC2626]"
+            className="mb-6 scroll-mt-24 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-4 text-sm text-[#DC2626]"
           >
-            <div className="flex items-start gap-2.5">
-              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
-              <p className="font-medium">{erroGeral}</p>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+                <p className="font-medium">{erroGeral}</p>
+              </div>
+              {envioPendente ? null : (
+                <button
+                  type="button"
+                  onClick={() => setErroGeral(null)}
+                  className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg hover:bg-red-100"
+                  aria-label="Fechar aviso de erro"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={() => setErroGeral(null)}
-              className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg hover:bg-red-100"
-              aria-label="Fechar aviso de erro"
-            >
-              <X className="h-4 w-4" />
-            </button>
+
+            {envioPendente ? (
+              <div className="mt-3 flex flex-col gap-3 border-t border-[#FECACA] pt-3 lg:flex-row lg:items-center lg:justify-between">
+                <p className="text-sm text-slate-700 lg:max-w-xl">
+                  O áudio ({formatarTamanhoMB(envioPendente.arquivo.size)})
+                  {envioPendente.transcricaoLibrasPaciente
+                    ? " e as respostas em Libras continuam"
+                    : " continua"}{" "}
+                  neste navegador. Processe de novo sem repetir a consulta.
+                </p>
+                <div className="flex flex-col gap-2 sm:flex-row sm:shrink-0">
+                  <button
+                    type="button"
+                    onClick={reprocessarEnvioPendente}
+                    disabled={processando || !podeIniciarAtendimento}
+                    className="inline-flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0B3B60] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#082C49] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0B3B60] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    Processar novamente
+                  </button>
+                  <button
+                    type="button"
+                    onClick={descartarEnvioPendente}
+                    disabled={processando}
+                    className="inline-flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0B3B60] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    Descartar áudio
+                  </button>
+                </div>
+              </div>
+            ) : null}
           </div>
         ) : null}
 
@@ -663,7 +854,11 @@ export function ConsultaPage() {
         ) : (
           <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
             {/* COLUNA PRINCIPAL (8 colunas no desktop) */}
-            <div className="space-y-6 lg:col-span-8">
+            <div
+              className={`space-y-6 ${
+                dialogoLibrasVisivel ? "lg:col-span-12" : "lg:col-span-8"
+              }`}
+            >
               {/* ETAPA 1 — ENTRADA DA CONSULTA */}
                 {/* PASSO 1: IDENTIFICAÇÃO + CONSENTIMENTO LGPD */}
                 <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
@@ -1021,11 +1216,7 @@ export function ConsultaPage() {
                           <h3 className="mt-4 text-base font-bold text-[#0B3B60]">
                             Captação clínica por microfone
                           </h3>
-                          <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-600 sm:text-sm">
-                            O áudio é transcrito via Whisper e diarizado entre
-                            Médico e Paciente assim que você encerrar a
-                            gravação.
-                          </p>
+                          
                           <button
                             type="button"
                             onClick={() => void iniciarGravacao()}
@@ -1156,17 +1347,27 @@ export function ConsultaPage() {
                         </div>
                       )}
 
-                      {acessibilidadeLibras && estadoGravacao !== "ocioso" ? (
-                        <PainelLegendasAoVivo
-                          frases={frasesTranscritasAoVivo}
-                          textoParcial={textoParcialAoVivo}
-                          modo={modoLegendaAoVivo}
-                          aviso={avisoLegendaAoVivo}
-                          pausado={estadoGravacao === "pausado"}
-                          statusVLibras={statusVLibras}
-                          fraseEmSinalizacaoId={ultimaFraseLibras?.fraseId ?? null}
-                          onSinalizarFrase={sinalizarFraseNovamente}
-                        />
+                      {dialogoLibrasVisivel ? (
+                        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+                          <CapturadorLibrasPaciente
+                            ref={capturadorLibrasRef}
+                            ativo={estadoGravacao === "gravando"}
+                            ultimaFalaMedico={ultimaFalaMedico}
+                            onSinalTranscrito={handleSinalTranscrito}
+                          />
+                          <PainelLegendasAoVivo
+                            frases={frasesTranscritasAoVivo}
+                            turnosPaciente={turnosLibrasPaciente}
+                            textoParcial={textoParcialAoVivo}
+                            modo={modoLegendaAoVivo}
+                            aviso={avisoLegendaAoVivo}
+                            pausado={estadoGravacao === "pausado"}
+                            statusVLibras={statusVLibras}
+                            fraseEmSinalizacaoId={ultimaFraseLibras?.fraseId ?? null}
+                            onSinalizarFrase={sinalizarFraseNovamente}
+                            onEditarTurnoPaciente={handleEditarTurnoPaciente}
+                          />
+                        </div>
                       ) : null}
                     </div>
                   ) : (
@@ -1275,7 +1476,7 @@ export function ConsultaPage() {
             </div>
 
             {/* COLUNA LATERAL (4 colunas no desktop) */}
-            <div className="lg:col-span-4">
+            <div className={dialogoLibrasVisivel ? "hidden" : "lg:col-span-4"}>
               <PainelArquiteturaVerbis />
             </div>
           </div>

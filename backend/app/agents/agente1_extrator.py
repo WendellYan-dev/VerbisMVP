@@ -1,6 +1,7 @@
 from typing import Any
 
 from app.schemas import (
+    MARCADOR_FALA_LIBRAS,
     AnamneseEstruturada,
     FichaAnamneseComplementar,
     TranscricaoDiarizada,
@@ -71,6 +72,19 @@ SYSTEM_INSTRUCTION_AGENTE1 = (
 )
 
 
+INSTRUCAO_FALAS_LIBRAS = (
+    "\n\nObservação sobre acessibilidade: as falas do [PACIENTE] iniciadas por "
+    f"'{MARCADOR_FALA_LIBRAS}' foram sinalizadas pelo paciente surdo em Libras e "
+    "traduzidas para o português durante a consulta. Trate-as como relato direto "
+    "do próprio paciente, com a mesma fidelidade das falas orais: extraia delas "
+    "queixa principal, HDA, sintomas (com duração e intensidade), alergias, "
+    "medicamentos em uso e negativas pertinentes, interpretando respostas curtas "
+    "('Sim.', 'Não.') à luz da pergunta do [MEDICO] imediatamente anterior. Não "
+    "acrescente nada que não esteja escrito e não copie o marcador "
+    f"'{MARCADOR_FALA_LIBRAS}' para os campos extraídos."
+)
+
+
 def _normalizar_campo_texto(valor: str | None) -> str:
     if valor is None:
         return NAO_INFORMADO
@@ -125,6 +139,8 @@ def extrair_anamnese(
         "explicitamente mencionados) a partir da transcrição abaixo:\n\n"
         f"{transcricao_texto}"
     )
+    if MARCADOR_FALA_LIBRAS in transcricao_texto:
+        conteudo += INSTRUCAO_FALAS_LIBRAS
 
     bruta = gerar_estruturado(
         system_instruction=SYSTEM_INSTRUCTION_AGENTE1,

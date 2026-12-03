@@ -1,0 +1,4 @@
+# Arquivos lidos dentro do container Linux mantêm LF mesmo em checkout no Windows
+backend/Dockerfile text eol=lf
+backend/.dockerignore text eol=lf
+render.yaml text eol=lf

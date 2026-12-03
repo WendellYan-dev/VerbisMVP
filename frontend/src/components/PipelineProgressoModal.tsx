@@ -3,6 +3,7 @@ import {
   BookOpenCheck,
   CheckCircle2,
   ClipboardList,
+  Clock,
   Loader2,
   ShieldAlert,
 } from "lucide-react";
@@ -11,6 +12,16 @@ import { useEffect, useState } from "react";
 interface PipelineProgressoModalProps {
   visivel: boolean;
   modo: "audio" | "simulacao";
+}
+
+// A análise costuma terminar bem antes disso; passando daqui, explica a espera
+const SEGUNDOS_PARA_AVISO_DE_DEMORA = 25;
+
+function formatarTempoDecorrido(segundosTotais: number): string {
+  const minutos = Math.floor(segundosTotais / 60);
+  const segundos = segundosTotais % 60;
+  if (minutos === 0) return `${segundos} s`;
+  return `${minutos} min ${String(segundos).padStart(2, "0")} s`;
 }
 
 const ETAPAS_PIPELINE = [
@@ -41,6 +52,19 @@ export function PipelineProgressoModal({
   modo,
 }: PipelineProgressoModalProps) {
   const [etapaAtiva, setEtapaAtiva] = useState(0);
+  const [segundosDecorridos, setSegundosDecorridos] = useState(0);
+
+  useEffect(() => {
+    if (!visivel) {
+      setSegundosDecorridos(0);
+      return;
+    }
+    const inicio = Date.now();
+    const intervalo = window.setInterval(() => {
+      setSegundosDecorridos(Math.floor((Date.now() - inicio) / 1000));
+    }, 1000);
+    return () => window.clearInterval(intervalo);
+  }, [visivel]);
 
   useEffect(() => {
     if (!visivel) {
@@ -140,6 +164,27 @@ export function PipelineProgressoModal({
             );
           })}
         </ol>
+
+        {segundosDecorridos >= SEGUNDOS_PARA_AVISO_DE_DEMORA ? (
+          <div className="mt-5 flex items-start gap-2.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3.5 text-xs text-amber-900 sm:text-sm">
+            <Clock className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]" />
+            <div>
+              <p>
+                A análise está levando mais tempo que o normal. Com os
+                provedores de IA sob alta demanda, o Verbis alterna entre
+                modelos e aguarda a liberação automaticamente; não feche esta
+                tela.
+              </p>
+              {/* O contador muda a cada segundo: fora da leitura do aria-live */}
+              <p
+                aria-hidden="true"
+                className="mt-1 font-semibold tabular-nums text-amber-800"
+              >
+                Tempo decorrido: {formatarTempoDecorrido(segundosDecorridos)}
+              </p>
+            </div>
+          </div>
+        ) : null}
       </div>
     </div>
   );

@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.database import Base, get_db, init_db
-from app.main import app
+from app.main import MENSAGEM_ERRO_INESPERADO, app, montar_mensagem_servico_ia
 from app.models import ConsultaDB
 from app.schemas import (
     AnamneseEstruturada,
@@ -24,6 +24,10 @@ from app.schemas import (
 )
 from app.routers import consultas as consultas_router
 from app.services import orquestrador_service, transcricao_service
+from app.services.llm_service import (
+    MENSAGEM_IA_SOBRECARREGADA,
+    ServicoIAIndisponivelError,
+)
 from app.services.rag_service import EvidenciaClinica
 
 
@@ -1173,3 +1177,91 @@ def test_migracao_sqlite_adiciona_acessibilidade_libras(tmp_path: Path) -> None:
     finally:
         legacy_engine.dispose()
 
+
+
+DADOS_PACIENTE_AUDIO = {
+    "paciente_nome": "Carlos Mendes",
+    "paciente_whatsapp": "5511999999999",
+    "consentimento_lgpd": "true",
+}
+
+
+def test_processar_audio_responde_503_amigavel_quando_ia_esta_indisponivel(
+    test_client_e_session: tuple[TestClient, sessionmaker[Session]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, session_factory = test_client_e_session
+
+    async def _ia_indisponivel(**_kwargs: Any) -> Any:
+        raise ServicoIAIndisponivelError(
+            MENSAGEM_IA_SOBRECARREGADA, tentar_novamente_em=12.3
+        )
+
+    monkeypatch.setattr(
+        consultas_router, "processar_consulta_audio", _ia_indisponivel
+    )
+
+    resposta = client.post(
+        "/api/consultas/processar-audio",
+        data=DADOS_PACIENTE_AUDIO,
+        files={"audio": ("consulta.webm", b"audio-bytes", "audio/webm")},
+        headers={"Origin": "http://localhost:5173"},
+    )
+
+    assert resposta.status_code == 503
+    detalhe = resposta.json()["detail"]
+    assert detalhe.startswith(MENSAGEM_IA_SOBRECARREGADA)
+    assert "Aguarde cerca de 15 segundos" in detalhe
+    assert resposta.headers["retry-after"] == "13"
+    assert resposta.headers["access-control-allow-origin"] == "http://localhost:5173"
+    with session_factory() as db:
+        assert db.query(ConsultaDB).count() == 0
+
+
+def test_erro_inesperado_volta_como_json_500_com_cors(
+    test_client_e_session: tuple[TestClient, sessionmaker[Session]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _ = test_client_e_session
+
+    async def _falha_inesperada(**_kwargs: Any) -> Any:
+        raise KeyError("campo_inexistente")
+
+    monkeypatch.setattr(
+        consultas_router, "processar_consulta_audio", _falha_inesperada
+    )
+
+    resposta = client.post(
+        "/api/consultas/processar-audio",
+        data=DADOS_PACIENTE_AUDIO,
+        files={"audio": ("consulta.webm", b"audio-bytes", "audio/webm")},
+        headers={"Origin": "http://localhost:5173"},
+    )
+
+    # Sem o middleware, o 500 sairia sem CORS e o navegador só veria "Failed to fetch"
+    assert resposta.status_code == 500
+    assert resposta.json()["detail"] == MENSAGEM_ERRO_INESPERADO
+    assert resposta.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
+@pytest.mark.parametrize(
+    ("espera", "trecho"),
+    [
+        (None, "Tente novamente em instantes."),
+        (3.2, "Aguarde cerca de 5 segundos"),
+        (61.0, "Aguarde cerca de 65 segundos"),
+        (410.8, "Tente novamente em cerca de 7 minutos."),
+        (5400.0, "tente novamente mais tarde"),
+    ],
+)
+def test_mensagem_de_ia_indisponivel_orienta_quando_tentar_de_novo(
+    espera: float | None,
+    trecho: str,
+) -> None:
+    mensagem = montar_mensagem_servico_ia(
+        ServicoIAIndisponivelError(
+            MENSAGEM_IA_SOBRECARREGADA, tentar_novamente_em=espera
+        )
+    )
+    assert mensagem.startswith(MENSAGEM_IA_SOBRECARREGADA)
+    assert trecho in mensagem

@@ -301,12 +301,19 @@ export async function processarSimulacao(
 
 export async function processarAudio(
   formData: FormData,
-  opcoes?: { acessibilidadeLibras?: boolean }
+  opcoes?: {
+    acessibilidadeLibras?: boolean;
+    transcricao_libras_paciente?: string;
+  }
 ): Promise<ConsultaProcessadaResponse> {
   if (opcoes && opcoes.acessibilidadeLibras !== undefined) {
     formData.set("acessibilidade_libras", String(opcoes.acessibilidadeLibras));
   } else if (!formData.has("acessibilidade_libras")) {
     formData.set("acessibilidade_libras", "false");
+  }
+  const transcricaoLibras = opcoes?.transcricao_libras_paciente?.trim();
+  if (transcricaoLibras) {
+    formData.set("transcricao_libras_paciente", transcricaoLibras);
   }
   const cpfRaw = formData.get("paciente_cpf");
   if (typeof cpfRaw === "string") {

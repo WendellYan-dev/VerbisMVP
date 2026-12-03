@@ -1,7 +1,12 @@
 from datetime import datetime, timezone
+from types import SimpleNamespace
+from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
 
+import app.main as main_module
 from app.main import app
 from app.schemas import (
     AnamneseEstruturada,
@@ -21,7 +26,33 @@ def test_health_check_retorna_200() -> None:
         response = client.get("/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "ambiente": "local"}
+    corpo = response.json()
+    assert corpo["status"] == "ok"
+    assert corpo["ambiente"] == "local"
+    assert corpo["banco"] == "conectado"
+    assert corpo["banco_tipo"] in {"sqlite", "postgresql"}
+
+
+def test_health_check_retorna_503_quando_banco_cai(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _EngineFora:
+        dialect = SimpleNamespace(name="postgresql")
+
+        def connect(self) -> Any:
+            raise OperationalError("SELECT 1", {}, Exception("conexão recusada"))
+
+    monkeypatch.setattr(main_module, "engine", _EngineFora())
+
+    response = TestClient(app).get("/health")
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "status": "degradado",
+        "ambiente": "local",
+        "banco": "indisponivel",
+        "banco_tipo": "postgresql",
+    }
 
 
 def test_schemas_contrato_spec02() -> None:

@@ -19,6 +19,8 @@ export interface FraseTranscritaAoVivo {
   id: string;
   texto: string;
   origem: OrigemFrase;
+  /** Momento (Date.now) em que a frase foi finalizada. */
+  criadoEm: number;
 }
 
 interface ResultadoReconhecimentoLike {
@@ -122,10 +124,12 @@ export function useTranscricaoTempoReal({
     const limpo = texto.replace(/\s+/g, " ").trim();
     if (!limpo) return;
     contadorFrasesRef.current += 1;
+    const agora = Date.now();
     const frase: FraseTranscritaAoVivo = {
-      id: `${origem}-${Date.now()}-${contadorFrasesRef.current}`,
+      id: `${origem}-${agora}-${contadorFrasesRef.current}`,
       texto: limpo,
       origem,
+      criadoEm: agora,
     };
     setFrasesTranscritasAoVivo((anteriores) =>
       [...anteriores, frase].slice(-LIMITE_FRASES_EXIBIDAS)

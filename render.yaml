@@ -1,0 +1,27 @@
+# Blueprint do Render para o backend Verbis (Docker, plano gratuito).
+# Render > New > Blueprint > escolha este repositório. As variáveis com
+# "sync: false" são pedidas na criação e nunca ficam no Git.
+services:
+  - type: web
+    name: verbis-api
+    runtime: docker
+    plan: free
+    region: virginia
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      - key: AMBIENTE
+        value: producao
+      - key: LLM_PRIMARY_PROVIDER
+        value: groq
+      - key: DATABASE_URL
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false

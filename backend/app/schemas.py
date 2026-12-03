@@ -4,6 +4,9 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, field_validator, model_validator
 
+# Prefixo das falas do [PACIENTE] sinalizadas em Libras e traduzidas ao vivo
+MARCADOR_FALA_LIBRAS = "(Libras)"
+
 
 def normalizar_cpf(cpf: str | None) -> str | None:
     if cpf is None:
@@ -290,3 +293,4 @@ class DocumentoPacientePublicoResponse(BaseModel):
 
 class TranscricaoTempoRealResponse(BaseModel):
     texto: str
+

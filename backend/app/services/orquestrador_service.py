@@ -1,6 +1,9 @@
 import asyncio
 import json
+import re
+import unicodedata
 from datetime import datetime, timezone
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +17,7 @@ from app.agents.agente3_sugestor import sugerir_condutas
 from app.agents.agente4_auditor import auditar_sugestoes
 from app.models import ConsultaDB
 from app.schemas import (
+    MARCADOR_FALA_LIBRAS,
     AnamneseEstruturada,
     ConsultaProcessadaResponse,
     DocumentoPaciente,
@@ -21,6 +25,7 @@ from app.schemas import (
     ReavaliarLacunasRequest,
     SimulacaoResumo,
     SugestaoBloqueada,
+    SegmentoFala,
     SugestaoClinica,
     TranscricaoDiarizada,
 )
@@ -275,12 +280,199 @@ def _montar_documento_paciente_rascunho(
     )
 
 
+# ---------------------------------------------------------------------------
+# Libras (paciente surdo): consolidação dos turnos sinalizados na transcrição
+# ---------------------------------------------------------------------------
+
+MAX_TURNOS_LIBRAS = 200
+MAX_CARACTERES_TURNO_LIBRAS = 1000
+LIMIAR_SIMILARIDADE_CONTEXTO = 0.6
+
+
+class TurnoLibrasPaciente(BaseModel):
+    texto: str
+    contexto_medico: str | None = None
+
+
+def _limpar_texto_libras(valor: Any, limite: int = MAX_CARACTERES_TURNO_LIBRAS) -> str:
+    if not isinstance(valor, str):
+        return ""
+    texto = " ".join(valor.split()).strip()
+    if texto.startswith(MARCADOR_FALA_LIBRAS):
+        texto = texto[len(MARCADOR_FALA_LIBRAS) :].strip()
+    return texto[:limite].strip()
+
+
+def interpretar_transcricao_libras_paciente(
+    bruto: str | None,
+) -> list[TurnoLibrasPaciente]:
+    """Aceita JSON (lista de turnos) ou texto simples (um turno por linha)."""
+    texto = (bruto or "").strip()
+    if not texto:
+        return []
+
+    itens: list[Any] | None = None
+    if texto[0] in "[{":
+        try:
+            dados = json.loads(texto)
+        except json.JSONDecodeError:
+            dados = None
+        if isinstance(dados, dict):
+            dados = dados.get("turnos") or dados.get("respostas") or [dados]
+        if isinstance(dados, list):
+            itens = dados
+
+    turnos: list[TurnoLibrasPaciente] = []
+    if itens is not None:
+        for item in itens:
+            if isinstance(item, str):
+                fala, contexto = _limpar_texto_libras(item), ""
+            elif isinstance(item, dict):
+                fala = _limpar_texto_libras(item.get("texto"))
+                contexto = _limpar_texto_libras(item.get("contexto_medico"))
+            else:
+                continue
+            if fala:
+                turnos.append(
+                    TurnoLibrasPaciente(texto=fala, contexto_medico=contexto or None)
+                )
+    else:
+        for linha in texto.splitlines():
+            sem_rotulo = re.sub(
+                r"^\s*\[?\s*PACIENTE[^\]:]*\]?\s*:\s*",
+                "",
+                linha,
+                flags=re.IGNORECASE,
+            )
+            fala = _limpar_texto_libras(sem_rotulo)
+            if fala:
+                turnos.append(TurnoLibrasPaciente(texto=fala))
+
+    return turnos[:MAX_TURNOS_LIBRAS]
+
+
+def _normalizar_para_comparacao(texto: str) -> str:
+    sem_acentos = "".join(
+        ch
+        for ch in unicodedata.normalize("NFD", texto.lower())
+        if unicodedata.category(ch) != "Mn"
+    )
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", sem_acentos).split())
+
+
+def _similaridade_fala(contexto: str, segmento: str) -> float:
+    alvo = _normalizar_para_comparacao(contexto)
+    candidato = _normalizar_para_comparacao(segmento)
+    if not alvo or not candidato:
+        return 0.0
+    if len(alvo) >= 8 and (alvo in candidato or candidato in alvo):
+        return 1.0
+    tokens_alvo = set(alvo.split())
+    sobreposicao = (
+        len(tokens_alvo & set(candidato.split())) / len(tokens_alvo)
+        if len(tokens_alvo) >= 3
+        else 0.0
+    )
+    return max(sobreposicao, SequenceMatcher(None, alvo, candidato).ratio())
+
+
+def _localizar_fala_medico(
+    segmentos: list[SegmentoFala], contexto: str, inicio: int
+) -> int | None:
+    melhor_indice: int | None = None
+    melhor_score = 0.0
+    for indice in range(max(inicio, 0), len(segmentos)):
+        score = _similaridade_fala(contexto, segmentos[indice].texto)
+        if score >= LIMIAR_SIMILARIDADE_CONTEXTO and score > melhor_score:
+            melhor_indice, melhor_score = indice, score
+    return melhor_indice
+
+
+def consolidar_transcricao_com_libras(
+    transcricao: TranscricaoDiarizada,
+    transcricao_libras_paciente: str | None,
+) -> TranscricaoDiarizada:
+    """Intercala os turnos [MEDICO] do áudio com os turnos [PACIENTE] em Libras.
+
+    Cada resposta sinalizada é posicionada logo após a fala do médico que serviu
+    de contexto (pergunta capturada ao vivo). Sem correspondência no áudio, a
+    pergunta capturada ao vivo é registrada como [MEDICO] antes da resposta,
+    preservando o sentido de respostas curtas (ex.: "Não.").
+    """
+    turnos = interpretar_transcricao_libras_paciente(transcricao_libras_paciente)
+    if not turnos:
+        return transcricao
+
+    segmentos = list(transcricao.segmentos)
+    insercoes: dict[int, list[SegmentoFala]] = {}
+    finais: list[SegmentoFala] = []
+    ultimo_ancora = -1
+    somente_no_final = False
+    ultimo_contexto_registrado: str | None = None
+
+    for turno in turnos:
+        novos: list[SegmentoFala] = []
+        ancora: int | None = None
+        contexto = (turno.contexto_medico or "").strip()
+
+        if contexto and not somente_no_final:
+            ancora = _localizar_fala_medico(segmentos, contexto, ultimo_ancora)
+
+        if ancora is None and contexto:
+            chave_contexto = _normalizar_para_comparacao(contexto)
+            if chave_contexto != ultimo_contexto_registrado:
+                novos.append(SegmentoFala(falante="MEDICO", texto=contexto))
+                ultimo_contexto_registrado = chave_contexto
+        elif ancora is not None:
+            ultimo_contexto_registrado = _normalizar_para_comparacao(contexto)
+
+        novos.append(
+            SegmentoFala(
+                falante="PACIENTE",
+                texto=f"{MARCADOR_FALA_LIBRAS} {turno.texto}",
+            )
+        )
+
+        if ancora is not None:
+            insercoes.setdefault(ancora, []).extend(novos)
+            ultimo_ancora = ancora
+        elif ultimo_ancora >= 0 and not somente_no_final:
+            insercoes.setdefault(ultimo_ancora, []).extend(novos)
+        else:
+            finais.extend(novos)
+            somente_no_final = True
+
+    consolidados: list[SegmentoFala] = []
+    for indice, segmento in enumerate(segmentos):
+        consolidados.append(segmento)
+        consolidados.extend(insercoes.get(indice, []))
+    consolidados.extend(finais)
+
+    return TranscricaoDiarizada(
+        segmentos=consolidados,
+        transcricao_completa="\n".join(
+            f"[{seg.falante}]: {seg.texto}" for seg in consolidados
+        ),
+    )
+
+
 async def executar_pipeline_clinico(
     transcricao: TranscricaoDiarizada,
     gemini_client: Any = None,
     groq_client: Any = None,
     db_path: Path | None = None,
+    transcricao_libras_paciente: str | None = None,
 ) -> ResultadoPipelineClinico:
+    if transcricao_libras_paciente and transcricao_libras_paciente.strip():
+        transcricao = consolidar_transcricao_com_libras(
+            transcricao, transcricao_libras_paciente
+        )
+        if not transcricao.segmentos:
+            raise ValueError(
+                "Transcrição vazia: não foi possível identificar fala no áudio "
+                "nem respostas válidas em Libras."
+            )
+
     anamnese = await asyncio.to_thread(
         extrair_anamnese,
         transcricao,
@@ -385,19 +577,32 @@ async def processar_consulta_audio(
     gemini_client: Any = None,
     groq_client: Any = None,
     db_path: Path | None = None,
+    transcricao_libras_paciente: str | None = None,
 ) -> ResultadoPipelineClinico:
-    transcricao = await asyncio.to_thread(
-        transcrever_e_diarizar_audio,
-        audio_bytes,
-        filename,
-        groq_client=groq_client,
-        gemini_client=gemini_client,
+    tem_turnos_libras = bool(
+        interpretar_transcricao_libras_paciente(transcricao_libras_paciente)
     )
+    try:
+        transcricao = await asyncio.to_thread(
+            transcrever_e_diarizar_audio,
+            audio_bytes,
+            filename,
+            groq_client=groq_client,
+            gemini_client=gemini_client,
+        )
+    except ValueError:
+        # Áudio sem fala reconhecível: com respostas em Libras, o diálogo
+        # sinalizado ainda alimenta a anamnese; sem elas, mantém o erro original.
+        if not tem_turnos_libras:
+            raise
+        transcricao = TranscricaoDiarizada(segmentos=[], transcricao_completa="")
+
     return await executar_pipeline_clinico(
         transcricao=transcricao,
         gemini_client=gemini_client,
         groq_client=groq_client,
         db_path=db_path,
+        transcricao_libras_paciente=transcricao_libras_paciente,
     )
 
 

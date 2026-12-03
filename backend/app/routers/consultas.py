@@ -1,7 +1,7 @@
 import asyncio
 import math
 from datetime import datetime, timedelta, timezone
-from typing import Literal
+from typing import Literal, Optional
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
@@ -278,6 +278,7 @@ async def processar_audio(
     consentimento_lgpd: bool = Form(...),
     paciente_cpf: str | None = Form(default=None),
     acessibilidade_libras: bool = Form(False),
+    transcricao_libras_paciente: Optional[str] = Form(None),
     audio: UploadFile = File(...),
     db: Session = Depends(get_db),
 ) -> ConsultaProcessadaResponse:
@@ -313,6 +314,7 @@ async def processar_audio(
         resultado = await processar_consulta_audio(
             audio_bytes=audio_bytes,
             filename=filename,
+            transcricao_libras_paciente=transcricao_libras_paciente,
         )
     except ValueError as exc:
         raise HTTPException(

@@ -1,11 +1,33 @@
+from collections.abc import Callable
 from typing import Any
 
 from pydantic import BaseModel
 
 from app.schemas import SegmentoFala, TranscricaoDiarizada
-from app.services.llm_service import gerar_estruturado, obter_groq_client
+from app.services.llm_service import (
+    ServicoIAIndisponivelError,
+    executar_em_cascata,
+    extrair_codigo_status,
+    gerar_estruturado,
+    obter_groq_client,
+)
 
 GROQ_STT_MODEL = "whisper-large-v3-turbo"
+# Mesmo motor Whisper com cota própria na Groq: assume quando o turbo atinge
+# o limite (20 RPM e 7.200 s de áudio por hora no plano gratuito).
+GROQ_STT_MODELOS_RESERVA: tuple[str, ...] = ("whisper-large-v3",)
+
+MENSAGEM_STT_INDISPONIVEL = (
+    "A transcrição de áudio (Groq Whisper) está com alta demanda ou atingiu o "
+    "limite de uso neste momento."
+)
+MENSAGEM_STT_SEM_RESULTADO = (
+    "A transcrição de áudio (Groq Whisper) não retornou um resultado válido."
+)
+MENSAGEM_AUDIO_INVALIDO = (
+    "Não foi possível transcrever o áudio enviado: o arquivo parece corrompido "
+    "ou está em um formato não suportado."
+)
 GROQ_STT_PROMPT = (
     "Consulta médica ambulatorial no Brasil. "
     "Termos clínicos, sintomas, medicamentos e alergias: "
@@ -61,26 +83,70 @@ def limpar_texto_tempo_real(texto: str) -> str:
     return texto_limpo
 
 
+def _transcrever_com_groq(
+    audio_bytes: bytes,
+    filename: str,
+    groq_client: Any = None,
+    espera_maxima_segundos: float | None = None,
+) -> Any:
+    """Whisper turbo com whisper-large-v3 de reserva, respeitando os cooldowns.
+
+    Limite de uso ou instabilidade passa para o próximo modelo; áudio inválido
+    vira ValueError (HTTP 400); sem alternativas, ServicoIAIndisponivelError (503).
+    """
+    client_groq = obter_groq_client(groq_client)
+
+    def _chamada(modelo: str) -> Callable[[], Any]:
+        def _executar() -> Any:
+            return client_groq.audio.transcriptions.create(
+                file=(filename, audio_bytes),
+                model=modelo,
+                language="pt",
+                prompt=GROQ_STT_PROMPT,
+                response_format="text",
+            )
+
+        return _executar
+
+    opcoes = [
+        (f"groq-stt:{modelo}", _chamada(modelo))
+        for modelo in (GROQ_STT_MODEL, *GROQ_STT_MODELOS_RESERVA)
+    ]
+    try:
+        return executar_em_cascata(
+            opcoes,
+            espera_maxima_segundos=espera_maxima_segundos,
+            mensagem_indisponivel=MENSAGEM_STT_INDISPONIVEL,
+            mensagem_resposta_invalida=MENSAGEM_STT_SEM_RESULTADO,
+            propagar_falhas_desconhecidas=True,
+        )
+    except ServicoIAIndisponivelError:
+        raise
+    except Exception as exc:
+        if extrair_codigo_status(exc) in {400, 415, 422}:
+            raise ValueError(MENSAGEM_AUDIO_INVALIDO) from exc
+        raise
+
+
 def transcrever_audio(
     audio_bytes: bytes,
     filename: str,
     groq_client: Any = None,
 ) -> str:
-    """Transcrição leve (Groq whisper-large-v3-turbo) para legendas ao vivo.
+    """Transcrição leve (Groq Whisper) para legendas ao vivo.
 
     Não executa diarização por LLM nem os 4 agentes clínicos: apenas devolve
-    o texto limpo do trecho curto de áudio recebido.
+    o texto limpo do trecho curto de áudio recebido. Não espera cooldowns:
+    se os dois modelos Whisper estiverem ocupados, o trecho é pulado (503).
     """
     if not audio_bytes:
         return ""
 
-    client_groq = obter_groq_client(groq_client)
-    resposta_stt = client_groq.audio.transcriptions.create(
-        file=(filename, audio_bytes),
-        model=GROQ_STT_MODEL,
-        language="pt",
-        prompt=GROQ_STT_PROMPT,
-        response_format="text",
+    resposta_stt = _transcrever_com_groq(
+        audio_bytes,
+        filename,
+        groq_client=groq_client,
+        espera_maxima_segundos=0,
     )
     return limpar_texto_tempo_real(_extrair_texto_resposta_stt(resposta_stt))
 
@@ -166,23 +232,17 @@ def transcrever_e_diarizar_audio(
     groq_client: Any = None,
     gemini_client: Any = None,
 ) -> TranscricaoDiarizada:
-    client_groq = obter_groq_client(groq_client)
-
-    resposta_stt = client_groq.audio.transcriptions.create(
-        file=(filename, audio_bytes),
-        model=GROQ_STT_MODEL,
-        language="pt",
-        prompt=GROQ_STT_PROMPT,
-        response_format="text",
+    resposta_stt = _transcrever_com_groq(
+        audio_bytes,
+        filename,
+        groq_client=groq_client,
     )
+    texto_bruto = _extrair_texto_resposta_stt(resposta_stt)
 
-    if isinstance(resposta_stt, str):
-        texto_bruto = resposta_stt
-    else:
-        texto_bruto = getattr(resposta_stt, "text", "") or ""
-
+    # Repassa os clientes recebidos (None em produção): assim a diarização usa
+    # a cadeia completa Groq -> Gemini, e não apenas a Groq.
     return diarizar_texto_clinico(
         texto_bruto=texto_bruto,
         gemini_client=gemini_client,
-        groq_client=client_groq,
+        groq_client=groq_client,
     )

@@ -71,6 +71,14 @@ html.verbis-vlibras-desativado [vw] {
   display: none !important;
 }
 
+/* Painéis do médico (.vlibras-ignore): sem o sublinhado de leitura do VLibras */
+.vlibras-ignore.vlibras--hover,
+.vlibras-ignore .vlibras--hover,
+.vlibras-ignore.vlibras--active,
+.vlibras-ignore .vlibras--active {
+  text-decoration: none !important;
+}
+
 .verbis-vlibras-gatilho {
   position: fixed;
   top: 0;

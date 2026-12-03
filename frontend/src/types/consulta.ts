@@ -240,6 +240,23 @@ export interface TranscricaoTempoRealResponse {
   texto: string;
 }
 
+/** Turno do paciente em Libras exibido na linha do tempo ao vivo. */
+export interface TurnoLibrasPacienteAoVivo {
+  id: string;
+  texto: string;
+  textoOriginal: string;
+  contextoMedico: string | null;
+  criadoEm: number;
+  editado: boolean;
+}
+
+/** Turno do paciente sinalizado em Libras e serializado para o pipeline. */
+export interface TurnoLibrasPacienteSerializado {
+  texto: string;
+  contexto_medico: string | null;
+  registrado_em_ms: number;
+}
+
 export interface DocumentoPacientePublicoResponse {
   uuid: string;
   status: "APROVADA";

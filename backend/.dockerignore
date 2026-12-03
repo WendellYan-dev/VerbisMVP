@@ -1,0 +1,20 @@
+# Ambientes virtuais e caches
+venv/
+.venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Segredos: em produção as variáveis vêm do painel da plataforma
+.env
+.env.*
+
+# Banco transacional local (em produção o PostgreSQL vem por DATABASE_URL)
+verbis.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Índice clínico local: o build gera um novo a partir de app/data/raw
+app/data/indice_clinico.db
