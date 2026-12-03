@@ -11,6 +11,7 @@ from app.agents.agente1_extrator import (
 from app.config import settings
 from app.schemas import (
     AnamneseEstruturada,
+    FichaAnamneseComplementar,
     SegmentoFala,
     SintomaItem,
     TranscricaoDiarizada,
@@ -23,6 +24,11 @@ from app.services.transcricao_service import (
     diarizar_texto_clinico,
     transcrever_e_diarizar_audio,
 )
+
+
+@pytest.fixture(autouse=True)
+def _resetar_cb_entre_testes() -> None:
+    llm_service.resetar_circuit_breaker()
 
 
 def _criar_mock_groq(texto_retorno: str) -> MagicMock:
@@ -193,6 +199,7 @@ def test_llm_service_retry_gemini_em_503(
 ) -> None:
     sleeps: list[float] = []
     monkeypatch.setattr(llm_service.time, "sleep", lambda s: sleeps.append(s))
+    monkeypatch.setattr(settings, "LLM_PRIMARY_PROVIDER", "gemini")
 
     transcricao = TranscricaoDiarizada(
         segmentos=[
@@ -236,6 +243,7 @@ def test_llm_service_fallback_automatico_groq_apos_503_e_429(
 ) -> None:
     sleeps: list[float] = []
     monkeypatch.setattr(llm_service.time, "sleep", lambda s: sleeps.append(s))
+    monkeypatch.setattr(settings, "LLM_PRIMARY_PROVIDER", "gemini")
 
     transcricao = TranscricaoDiarizada(
         segmentos=[
@@ -309,6 +317,7 @@ def test_llm_service_cascata_modelos_groq_em_404_e_filtro_audio(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(llm_service.time, "sleep", lambda _: None)
+    monkeypatch.setattr(settings, "LLM_PRIMARY_PROVIDER", "gemini")
     monkeypatch.setattr(settings, "GROQ_LLM_MODEL", "whisper-large-v3-turbo")
 
     modelos_elegiveis = llm_service.listar_modelos_fallback_groq()
@@ -372,7 +381,7 @@ def test_llm_service_cascata_modelos_groq_em_404_e_filtro_audio(
         "openai/gpt-oss-20b",
         "qwen/qwen3.8-27b",
     ]
-    assert [c.kwargs["max_tokens"] for c in chamadas_groq] == [8192, 8192, 900]
+    assert [c.kwargs["max_tokens"] for c in chamadas_groq] == [8192, 8192, 4096]
     assert chamadas_groq[0].kwargs["reasoning_effort"] == "low"
     assert chamadas_groq[1].kwargs["reasoning_effort"] == "low"
     assert "reasoning_effort" not in chamadas_groq[2].kwargs
@@ -439,4 +448,124 @@ def test_diarizar_texto_clinico_longo_fatia_em_blocos_e_concatena() -> None:
         "[PACIENTE]: Bloco 2 paciente.\n"
         "[MEDICO]: Bloco 3 médico."
     )
+
+
+def test_agente1_ficha_complementar_zero_alucinacao() -> None:
+    transcricao = TranscricaoDiarizada(
+        segmentos=[
+            SegmentoFala(
+                falante="MEDICO",
+                texto="O senhor tem diabetes ou pressão alta?",
+            ),
+            SegmentoFala(
+                falante="PACIENTE",
+                texto="Tenho pressão alta, mas não tenho diabetes. Minha PA hoje deu 150 por 95.",
+            ),
+        ],
+        transcricao_completa=(
+            "[MEDICO]: O senhor tem diabetes ou pressão alta?\n"
+            "[PACIENTE]: Tenho pressão alta, mas não tenho diabetes. Minha PA hoje deu 150 por 95."
+        ),
+    )
+
+    anamnese_bruta = AnamneseEstruturada(
+        queixa_principal="Acompanhamento de hipertensão",
+        hda="Paciente refere PA 150x95 mmHg hoje.",
+        sintomas=[],
+        antecedentes="Hipertensão arterial; nega diabetes",
+        medicamentos_em_uso=NAO_INFORMADO,
+        alergias=[],
+        habitos=NAO_INFORMADO,
+        ficha_complementar=FichaAnamneseComplementar(
+            pa="150x95 mmHg",
+            hipertensao_arterial=True,
+            diabetes=False,
+            tabagismo=None,
+            profissao="Não informado na consulta",
+            idade="  ",
+        ),
+    )
+    gemini_mock = _criar_mock_gemini(anamnese_bruta)
+
+    resultado = extrair_anamnese(transcricao, gemini_client=gemini_mock)
+
+    assert resultado.ficha_complementar is not None
+    assert resultado.ficha_complementar.pa == "150x95 mmHg"
+    assert resultado.ficha_complementar.hipertensao_arterial is True
+    assert resultado.ficha_complementar.diabetes is False
+    assert resultado.ficha_complementar.tabagismo is None
+    assert resultado.ficha_complementar.epilepsia is None
+    assert resultado.ficha_complementar.profissao is None
+    assert resultado.ficha_complementar.idade is None
+    assert "ficha_complementar" in SYSTEM_INSTRUCTION_AGENTE1
+
+
+def test_agente1_anamnese_narrativa_detalhada_e_reacao_alergica() -> None:
+    assert "NEGATIVAS PERTINENTES" in SYSTEM_INSTRUCTION_AGENTE1
+    assert "posologia/frequência" in SYSTEM_INSTRUCTION_AGENTE1
+    assert "entre parênteses" in SYSTEM_INSTRUCTION_AGENTE1
+
+    transcricao = TranscricaoDiarizada(
+        segmentos=[
+            SegmentoFala(
+                falante="MEDICO",
+                texto="Conte desde quando começou a dor, o que toma e se tem alergias.",
+            ),
+            SegmentoFala(
+                falante="PACIENTE",
+                texto=(
+                    "Começou há 2 dias no centro do peito ao subir escadas, melhora no repouso. "
+                    "Nego febre e nego falta de ar. Tomo Losartana 50 mg 1 comprimido pela manhã "
+                    "para pressão alta. Tenho alergia a Dipirona, me dá placas vermelhas e coceira no corpo."
+                ),
+            ),
+        ],
+        transcricao_completa=(
+            "[MEDICO]: Conte desde quando começou a dor, o que toma e se tem alergias.\n"
+            "[PACIENTE]: Começou há 2 dias no centro do peito ao subir escadas, melhora no repouso. "
+            "Nego febre e nego falta de ar. Tomo Losartana 50 mg 1 comprimido pela manhã "
+            "para pressão alta. Tenho alergia a Dipirona, me dá placas vermelhas e coceira no corpo."
+        ),
+    )
+
+    anamnese_detalhada = AnamneseEstruturada(
+        queixa_principal="Dor retroesternal aos esforços há 2 dias",
+        hda=(
+            "Paciente relata dor em região retroesternal iniciada há 2 dias, desencadeada "
+            "ao subir escadas e com melhora ao repouso. Nega febre e nega dispneia associadas."
+        ),
+        sintomas=[
+            SintomaItem(
+                nome="Dor retroesternal aos esforços",
+                duracao="2 dias",
+                intensidade="Não informada",
+            )
+        ],
+        antecedentes="Hipertensão arterial sistêmica",
+        medicamentos_em_uso="Losartana 50 mg, 1 comprimido pela manhã, uso contínuo para hipertensão arterial",
+        alergias=[
+            "Dipirona (relata placas avermelhadas e coceira generalizada pelo corpo)"
+        ],
+        habitos=NAO_INFORMADO,
+        ficha_complementar=FichaAnamneseComplementar(
+            hipertensao_arterial=True,
+            diabetes=None,
+        ),
+    )
+    gemini_mock = _criar_mock_gemini(anamnese_detalhada)
+
+    resultado = extrair_anamnese(transcricao, gemini_client=gemini_mock)
+
+    assert "subir escadas" in resultado.hda
+    assert "Nega febre" in resultado.hda
+    assert "Losartana 50 mg" in resultado.medicamentos_em_uso
+    assert resultado.alergias == [
+        "Dipirona (relata placas avermelhadas e coceira generalizada pelo corpo)"
+    ]
+    assert resultado.habitos == NAO_INFORMADO
+    assert resultado.ficha_complementar is not None
+    assert resultado.ficha_complementar.hipertensao_arterial is True
+    assert resultado.ficha_complementar.diabetes is None
+
+
 

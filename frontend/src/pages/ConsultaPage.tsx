@@ -1,22 +1,13 @@
 import {
-  Activity,
   AlertCircle,
   ArrowRight,
-  CheckCircle2,
-  Clock,
   FileAudio,
-  HeartPulse,
-  HelpCircle,
   Info,
   Mic,
   Pause,
   Play,
-  PlusCircle,
-  ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Square,
-  Thermometer,
   Trash2,
   Upload,
   UserCheck,
@@ -35,17 +26,15 @@ import { useNavigate, useParams } from "react-router-dom";
 import { HeaderVerbis } from "../components/HeaderVerbis";
 import { PainelArquiteturaVerbis } from "../components/PainelArquiteturaVerbis";
 import { PipelineProgressoModal } from "../components/PipelineProgressoModal";
+import { RevisaoMedicaPanel } from "../components/RevisaoMedicaPanel";
 import {
   ApiError,
-  listarSimulacoes,
+  formatarCpf,
+  normalizarCpf,
   obterConsulta,
   processarAudio,
-  processarSimulacao,
 } from "../services/api";
-import type {
-  ConsultaProcessadaResponse,
-  SimulacaoResumo,
-} from "../types/consulta";
+import type { ConsultaProcessadaResponse } from "../types/consulta";
 
 type AbaCaptura = "microfone" | "upload";
 type EstadoGravacao = "ocioso" | "gravando" | "pausado";
@@ -98,19 +87,13 @@ function selecionarMimeTypeSuportado(): { mimeType: string; extensao: string } {
   return { mimeType: "", extensao: "webm" };
 }
 
-function obterIconeSimulacao(casoId: string) {
-  if (casoId.includes("dor_toracica")) return HeartPulse;
-  if (casoId.includes("hipertensao")) return Activity;
-  if (casoId.includes("dengue")) return Thermometer;
-  return Sparkles;
-}
-
 export function ConsultaPage() {
   const navigate = useNavigate();
   const { uuid: uuidRota } = useParams<{ uuid?: string }>();
 
   // Passo 1 — Identificação & Consentimento LGPD
   const [pacienteNome, setPacienteNome] = useState("");
+  const [pacienteCpf, setPacienteCpf] = useState("");
   const [pacienteWhatsapp, setPacienteWhatsapp] = useState("");
   const [consentimentoLgpd, setConsentimentoLgpd] = useState(false);
 
@@ -123,11 +106,6 @@ export function ConsultaPage() {
   const [arquivoUpload, setArquivoUpload] = useState<File | null>(null);
   const [arrastandoArquivo, setArrastandoArquivo] = useState(false);
 
-  // Passo 3 — Simulações
-  const [simulacoes, setSimulacoes] = useState<SimulacaoResumo[]>([]);
-  const [carregandoSimulacoes, setCarregandoSimulacoes] = useState(true);
-  const [erroSimulacoes, setErroSimulacoes] = useState<string | null>(null);
-
   // Processamento & Consulta Carregada (Transição Etapa 1 -> Etapa 2)
   const [processando, setProcessando] = useState(false);
   const [modoProcessamento, setModoProcessamento] = useState<
@@ -138,13 +116,16 @@ export function ConsultaPage() {
   const [consultaAtual, setConsultaAtual] =
     useState<ConsultaProcessadaResponse | null>(null);
 
-  // Refs do MediaRecorder e timers
+  // Refs do MediaRecorder, timers e controle de requisições/navegação
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const descartandoRef = useRef(false);
   const timerRef = useRef<number | null>(null);
   const inputArquivoRef = useRef<HTMLInputElement | null>(null);
+  const consultaAbortRef = useRef<AbortController | null>(null);
+  const consultaAtualUuidRef = useRef<string | null>(null);
+  const navegandoParaNovaRef = useRef(false);
   const formatoGravacaoRef = useRef<{ mimeType: string; extensao: string }>({
     mimeType: "",
     extensao: "webm",
@@ -155,19 +136,27 @@ export function ConsultaPage() {
     [pacienteWhatsapp]
   );
 
+  const cpfLimpo = useMemo(() => normalizarCpf(pacienteCpf), [pacienteCpf]);
+
+  const cpfIncompleto = cpfLimpo.length > 0 && cpfLimpo.length !== 11;
+
   const podeIniciarAtendimento = useMemo(
     () =>
       consentimentoLgpd &&
       pacienteNome.trim().length >= 2 &&
       whatsappLimpo.length >= 10 &&
-      whatsappLimpo.length <= 11,
-    [consentimentoLgpd, pacienteNome, whatsappLimpo]
+      whatsappLimpo.length <= 11 &&
+      !cpfIncompleto,
+    [consentimentoLgpd, pacienteNome, whatsappLimpo, cpfIncompleto]
   );
 
   const pendenciasEntrada = useMemo(() => {
     const faltando: string[] = [];
     if (pacienteNome.trim().length < 2) {
       faltando.push("nome completo do paciente");
+    }
+    if (cpfIncompleto) {
+      faltando.push("CPF completo (11 dígitos) ou deixe em branco");
     }
     if (whatsappLimpo.length < 10) {
       faltando.push("WhatsApp com DDD (10 ou 11 dígitos)");
@@ -176,7 +165,7 @@ export function ConsultaPage() {
       faltando.push("autorização LGPD/CFM");
     }
     return faltando;
-  }, [pacienteNome, whatsappLimpo, consentimentoLgpd]);
+  }, [pacienteNome, cpfIncompleto, whatsappLimpo, consentimentoLgpd]);
 
   const limparTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -194,9 +183,40 @@ export function ConsultaPage() {
     mediaRecorderRef.current = null;
   }, [limparTimer]);
 
-  // Limpa recursos de áudio se o usuário sair da página
+  const resetarEstadoConsulta = useCallback(() => {
+    consultaAbortRef.current?.abort();
+    consultaAbortRef.current = null;
+    consultaAtualUuidRef.current = null;
+
+    descartandoRef.current = true;
+    if (
+      mediaRecorderRef.current &&
+      mediaRecorderRef.current.state !== "inactive"
+    ) {
+      mediaRecorderRef.current.stop();
+    }
+    liberarMicrofone();
+
+    setConsultaAtual(null);
+    setPacienteNome("");
+    setPacienteCpf("");
+    setPacienteWhatsapp("");
+    setConsentimentoLgpd(false);
+    setAbaCaptura("microfone");
+    setEstadoGravacao("ocioso");
+    setSegundosGravacao(0);
+    setErroMicrofone(null);
+    setArquivoUpload(null);
+    setArrastandoArquivo(false);
+    setProcessando(false);
+    setCarregandoConsultaUrl(false);
+    setErroGeral(null);
+  }, [liberarMicrofone]);
+
+  // Limpa recursos de áudio e requisições em andamento ao desmontar
   useEffect(() => {
     return () => {
+      consultaAbortRef.current?.abort();
       descartandoRef.current = true;
       if (
         mediaRecorderRef.current &&
@@ -208,86 +228,71 @@ export function ConsultaPage() {
     };
   }, [liberarMicrofone]);
 
-  // Carrega casos de simulação do backend
-  const buscarSimulacoes = useCallback(async () => {
-    setCarregandoSimulacoes(true);
-    setErroSimulacoes(null);
-    try {
-      const lista = await listarSimulacoes();
-      setSimulacoes(lista);
-    } catch (err) {
-      const msg =
-        err instanceof ApiError
-          ? err.detail
-          : "Não foi possível carregar os casos de demonstração do servidor local.";
-      setErroSimulacoes(msg);
-    } finally {
-      setCarregandoSimulacoes(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void buscarSimulacoes();
-  }, [buscarSimulacoes]);
-
-  // Carrega consulta existente caso a URL tenha /consulta/:uuid
+  // Sincroniza o estado da página estritamente com o :uuid da URL
   useEffect(() => {
     if (!uuidRota) {
-      setConsultaAtual(null);
-      return;
-    }
-    if (consultaAtual?.uuid === uuidRota) {
+      navegandoParaNovaRef.current = false;
+      resetarEstadoConsulta();
       return;
     }
 
-    let cancelado = false;
+    if (navegandoParaNovaRef.current) {
+      return;
+    }
+
+    if (consultaAtualUuidRef.current === uuidRota) {
+      return;
+    }
+
+    let ativo = true;
+    consultaAbortRef.current?.abort();
+    const controller = new AbortController();
+    consultaAbortRef.current = controller;
+
     setCarregandoConsultaUrl(true);
     setErroGeral(null);
 
-    obterConsulta(uuidRota)
+    obterConsulta(uuidRota, controller.signal)
       .then((dados) => {
-        if (!cancelado) {
+        if (ativo && !controller.signal.aborted) {
+          consultaAtualUuidRef.current = dados.uuid;
           setConsultaAtual(dados);
         }
       })
       .catch((err: unknown) => {
-        if (!cancelado) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        if (ativo && !controller.signal.aborted) {
           const msg =
             err instanceof ApiError
               ? err.detail
               : "Não foi possível carregar os dados desta consulta.";
           setErroGeral(msg);
+          consultaAtualUuidRef.current = null;
           setConsultaAtual(null);
         }
       })
       .finally(() => {
-        if (!cancelado) {
+        if (ativo && !controller.signal.aborted) {
           setCarregandoConsultaUrl(false);
         }
       });
 
     return () => {
-      cancelado = true;
+      ativo = false;
+      controller.abort();
     };
-  }, [uuidRota, consultaAtual?.uuid]);
+  }, [uuidRota, resetarEstadoConsulta]);
 
   const handleNovaConsulta = useCallback(() => {
-    descartandoRef.current = true;
-    if (
-      mediaRecorderRef.current &&
-      mediaRecorderRef.current.state !== "inactive"
-    ) {
-      mediaRecorderRef.current.stop();
+    if (uuidRota) {
+      navegandoParaNovaRef.current = true;
     }
-    liberarMicrofone();
-    setEstadoGravacao("ocioso");
-    setSegundosGravacao(0);
-    setArquivoUpload(null);
-    setErroGeral(null);
-    setErroMicrofone(null);
-    setConsultaAtual(null);
-    navigate("/");
-  }, [liberarMicrofone, navigate]);
+    resetarEstadoConsulta();
+    navigate("/", { replace: false });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [uuidRota, resetarEstadoConsulta, navigate]);
 
   const enviarFormDataAudio = useCallback(
     async (arquivo: File) => {
@@ -297,11 +302,16 @@ export function ConsultaPage() {
       try {
         const formData = new FormData();
         formData.append("paciente_nome", pacienteNome.trim());
+        if (cpfLimpo.length === 11) {
+          formData.append("paciente_cpf", cpfLimpo);
+        }
         formData.append("paciente_whatsapp", whatsappLimpo);
         formData.append("consentimento_lgpd", String(consentimentoLgpd));
         formData.append("audio", arquivo, arquivo.name);
 
         const dados = await processarAudio(formData);
+        navegandoParaNovaRef.current = false;
+        consultaAtualUuidRef.current = dados.uuid;
         setConsultaAtual(dados);
         navigate(`/consulta/${dados.uuid}`);
       } catch (err) {
@@ -314,7 +324,7 @@ export function ConsultaPage() {
         setProcessando(false);
       }
     },
-    [consentimentoLgpd, navigate, pacienteNome, whatsappLimpo]
+    [consentimentoLgpd, cpfLimpo, navigate, pacienteNome, whatsappLimpo]
   );
 
   // Controles de Gravação ao Vivo (MediaRecorder)
@@ -488,87 +498,33 @@ export function ConsultaPage() {
     void enviarFormDataAudio(arquivoUpload);
   };
 
-  // Demonstração em 1 clique
-  const preencherDadosExemplo = (nomeSugerido?: string) => {
-    const nome =
-      nomeSugerido ||
-      simulacoes[0]?.paciente_exemplo ||
-      "Carlos Eduardo Mendes";
-    setPacienteNome(nome);
-    setPacienteWhatsapp("(11) 98765-4321");
-    setErroGeral(null);
-  };
-
-  const handleExecutarSimulacao = async (caso: SimulacaoResumo) => {
-    if (!podeIniciarAtendimento || processando) return;
-    setErroGeral(null);
-    setModoProcessamento("simulacao");
-    setProcessando(true);
-    try {
-      const dados = await processarSimulacao({
-        paciente_nome: pacienteNome.trim(),
-        paciente_whatsapp: whatsappLimpo,
-        consentimento_lgpd: true,
-        caso_id: caso.id,
-      });
-      setConsultaAtual(dados);
-      navigate(`/consulta/${dados.uuid}`);
-    } catch (err) {
-      const msg =
-        err instanceof ApiError
-          ? err.detail
-          : "Falha ao executar o caso de simulação. Confirme se o backend está ativo.";
-      setErroGeral(msg);
-    } finally {
-      setProcessando(false);
-    }
-  };
-
   const extensaoArquivoUpload = useMemo(() => {
     if (!arquivoUpload) return "";
     const partes = arquivoUpload.name.split(".");
     return partes.length > 1 ? partes[partes.length - 1].toUpperCase() : "ÁUDIO";
   }, [arquivoUpload]);
 
-  const totalPendentesDecisao = useMemo(() => {
-    if (!consultaAtual) return 0;
-    return consultaAtual.sugestoes_aprovadas.filter((s) => !s.aceito).length;
-  }, [consultaAtual]);
-
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] text-slate-900">
-      <HeaderVerbis
-        onNovaConsulta={handleNovaConsulta}
-        consultaAtivaUuid={consultaAtual?.uuid}
-      />
+      <HeaderVerbis onNovaConsulta={handleNovaConsulta} />
 
       <PipelineProgressoModal visivel={processando} modo={modoProcessamento} />
 
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8 print:max-w-none print:p-0">
         {/* Cabeçalho contextual da página */}
-        <div className="mb-6 flex flex-col gap-3 sm:mb-8 sm:flex-row sm:items-end sm:justify-between">
+        <div className="no-print mb-6 flex flex-col gap-3 sm:mb-8 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 className="text-2xl font-extrabold tracking-tight text-[#0B3B60] sm:text-3xl">
               {consultaAtual
-                ? "Consulta processada para revisão médica"
+                ? "Revisão médica da consulta"
                 : "Novo atendimento clínico"}
             </h1>
             <p className="mt-1.5 max-w-2xl text-sm text-slate-600 sm:text-base">
               {consultaAtual
-                ? "O pipeline de 4 agentes finalizou a extração e auditoria. Revise as sugestões antes de liberar o documento ao paciente."
+                ? "Revise e edite a anamnese, avalie as lacunas e condutas auditadas pelo Agente 4 e aprove o documento antes de liberar ao paciente."
                 : "Identifique o paciente, registre o consentimento LGPD e capture o áudio da consulta para estruturar a anamnese com auditoria baseada em evidências."}
             </p>
           </div>
-          {consultaAtual ? (
-            <button
-              type="button"
-              onClick={handleNovaConsulta}
-              className="inline-flex min-h-[48px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0B3B60] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#082C49] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0B3B60]"
-            >
-              <PlusCircle className="h-4 w-4" />
-              Nova consulta
-            </button>
-          ) : null}
         </div>
 
         {/* Erro global amigável */}
@@ -592,132 +548,39 @@ export function ConsultaPage() {
           </div>
         ) : null}
 
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
-          {/* COLUNA PRINCIPAL (8 colunas no desktop) */}
-          <div className="space-y-6 lg:col-span-8">
-            {carregandoConsultaUrl ? (
-              <section
-                className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6"
-                aria-busy="true"
-              >
-                <div className="h-6 w-56 animate-pulse rounded bg-slate-200" />
-                <div className="h-20 w-full animate-pulse rounded-xl bg-slate-100" />
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <div className="h-24 animate-pulse rounded-xl bg-slate-100" />
-                  <div className="h-24 animate-pulse rounded-xl bg-slate-100" />
-                  <div className="h-24 animate-pulse rounded-xl bg-slate-100" />
-                </div>
-              </section>
-            ) : consultaAtual ? (
-              /* CARD DE TRANSIÇÃO DA ETAPA 1 CONCLUÍDA (Etapa 2 completa entra na Task 08) */
-              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
-                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
-                          consultaAtual.status === "APROVADA"
-                            ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#059669]"
-                            : "border-[#FDE68A] bg-[#FFFBEB] text-[#D97706]"
-                        }`}
-                      >
-                        {consultaAtual.status === "APROVADA" ? (
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                        ) : (
-                          <Clock className="h-3.5 w-3.5" />
-                        )}
-                        {consultaAtual.status === "APROVADA"
-                          ? "Aprovada pelo médico"
-                          : "Aguardando revisão médica"}
-                      </span>
-                      <span className="text-xs text-slate-400">
-                        ID {consultaAtual.uuid.slice(0, 8)}
-                      </span>
-                    </div>
-                    <h2 className="mt-3 text-xl font-bold text-[#0B3B60]">
-                      {consultaAtual.paciente_nome}
-                    </h2>
-                    <p className="mt-1 text-sm text-slate-600">
-                      <span className="font-medium text-slate-800">
-                        Queixa principal:
-                      </span>{" "}
-                      {consultaAtual.anamnese.queixa_principal}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Resumo numérico dos 4 Agentes */}
-                <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-4">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[#D97706]">
-                      <HelpCircle className="h-4 w-4 shrink-0" />
-                      <span>Agente 2 — Lacunas</span>
-                    </div>
-                    <p className="mt-2 text-2xl font-extrabold text-amber-950">
-                      {consultaAtual.perguntas_sugeridas.length}
-                    </p>
-                    <p className="mt-0.5 text-xs text-amber-900/80">
-                      perguntas sugeridas ao médico
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl border border-teal-200 bg-teal-50/70 p-4">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[#0D9488]">
-                      <CheckCircle2 className="h-4 w-4 shrink-0" />
-                      <span>Agente 3 — Evidências</span>
-                    </div>
-                    <p className="mt-2 text-2xl font-extrabold text-teal-950">
-                      {consultaAtual.sugestoes_aprovadas.length}
-                    </p>
-                    <p className="mt-0.5 text-xs text-teal-900/80">
-                      {totalPendentesDecisao > 0
-                        ? `${totalPendentesDecisao} pendente(s) de decisão médica`
-                        : "condutas auditadas com fonte"}
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-4">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[#DC2626]">
-                      <ShieldAlert className="h-4 w-4 shrink-0" />
-                      <span>Agente 4 — Bloqueios</span>
-                    </div>
-                    <p className="mt-2 text-2xl font-extrabold text-red-950">
-                      {consultaAtual.sugestoes_bloqueadas.length}
-                    </p>
-                    <p className="mt-0.5 text-xs text-red-900/80">
-                      itens retidos pelo guardrail
-                    </p>
-                  </div>
-                </div>
-
-                {/* Aviso de transição Etapa 1 -> Etapa 2 */}
-                <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
-                  <p className="font-semibold text-[#0B3B60]">
-                    Etapa 1 concluída — dados persistidos com segurança
-                  </p>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                    Transcrição diarizada ({consultaAtual.transcricao.segmentos.length}{" "}
-                    falas), anamnese estruturada e auditoria do Agente 4 já
-                    estão salvas nesta consulta. A tela completa de revisão
-                    médica interativa (Etapa 2) será acoplada na próxima etapa
-                    (Task 08).
-                  </p>
-                </div>
-
-                <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-                  <button
-                    type="button"
-                    onClick={handleNovaConsulta}
-                    className="inline-flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0B3B60] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#082C49]"
-                  >
-                    <PlusCircle className="h-4 w-4" />
-                    Iniciar nova consulta
-                  </button>
-                </div>
-              </section>
-            ) : (
-              /* ETAPA 1 — ENTRADA DA CONSULTA */
-              <>
+        {carregandoConsultaUrl ? (
+          <section
+            className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6"
+            aria-busy="true"
+          >
+            <div className="h-6 w-56 animate-pulse rounded bg-slate-200" />
+            <div className="h-20 w-full animate-pulse rounded-xl bg-slate-100" />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="h-24 animate-pulse rounded-xl bg-slate-100" />
+              <div className="h-24 animate-pulse rounded-xl bg-slate-100" />
+              <div className="h-24 animate-pulse rounded-xl bg-slate-100" />
+            </div>
+          </section>
+        ) : consultaAtual ? (
+          /* ETAPA 2 — PAINEL DE REVISÃO MÉDICA (HUMAN-IN-THE-LOOP) */
+          <RevisaoMedicaPanel
+            key={consultaAtual.uuid}
+            consulta={consultaAtual}
+            onNovaConsulta={handleNovaConsulta}
+            onConsultaAprovada={(atualizada) => {
+              consultaAtualUuidRef.current = atualizada.uuid;
+              setConsultaAtual(atualizada);
+            }}
+            onConsultaAtualizada={(atualizada) => {
+              consultaAtualUuidRef.current = atualizada.uuid;
+              setConsultaAtual(atualizada);
+            }}
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+            {/* COLUNA PRINCIPAL (8 colunas no desktop) */}
+            <div className="space-y-6 lg:col-span-8">
+              {/* ETAPA 1 — ENTRADA DA CONSULTA */}
                 {/* PASSO 1: IDENTIFICAÇÃO + CONSENTIMENTO LGPD */}
                 <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
@@ -743,7 +606,7 @@ export function ConsultaPage() {
                   </div>
 
                   <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
-                    <div>
+                    <div className="md:col-span-2">
                       <label
                         htmlFor="paciente-nome"
                         className="mb-1.5 block text-sm font-medium text-slate-700"
@@ -765,6 +628,49 @@ export function ConsultaPage() {
 
                     <div>
                       <label
+                        htmlFor="paciente-cpf"
+                        className="mb-1.5 flex items-center justify-between text-sm font-medium text-slate-700"
+                      >
+                        <span>CPF do paciente</span>
+                        <span className="text-xs font-normal text-slate-400">
+                          Opcional
+                        </span>
+                      </label>
+                      <input
+                        id="paciente-cpf"
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={14}
+                        value={pacienteCpf}
+                        onChange={(e) =>
+                          setPacienteCpf(formatarCpf(e.target.value))
+                        }
+                        placeholder="000.000.000-00"
+                        autoComplete="off"
+                        aria-invalid={cpfIncompleto}
+                        aria-describedby={
+                          cpfIncompleto ? "paciente-cpf-erro" : undefined
+                        }
+                        disabled={estadoGravacao !== "ocioso" || processando}
+                        className={`min-h-[48px] w-full rounded-xl border bg-white px-4 text-base tabular-nums text-slate-900 placeholder:text-slate-400 transition-colors focus:ring-2 focus:outline-none disabled:bg-slate-100 ${
+                          cpfIncompleto
+                            ? "border-[#D97706] focus:border-[#D97706] focus:ring-[#D97706]/20"
+                            : "border-slate-300 focus:border-[#0284C7] focus:ring-[#0284C7]/20"
+                        }`}
+                      />
+                      {cpfIncompleto ? (
+                        <p
+                          id="paciente-cpf-erro"
+                          className="mt-1 text-xs text-[#D97706]"
+                        >
+                          Informe os 11 dígitos completos do CPF ou deixe o campo
+                          em branco.
+                        </p>
+                      ) : null}
+                    </div>
+
+                    <div>
+                      <label
                         htmlFor="paciente-whatsapp"
                         className="mb-1.5 block text-sm font-medium text-slate-700"
                       >
@@ -782,7 +688,7 @@ export function ConsultaPage() {
                         placeholder="(11) 98765-4321"
                         autoComplete="tel"
                         disabled={estadoGravacao !== "ocioso" || processando}
-                        className="min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-4 text-base text-slate-900 placeholder:text-slate-400 transition-colors focus:border-[#0284C7] focus:ring-2 focus:ring-[#0284C7]/20 focus:outline-none disabled:bg-slate-100"
+                        className="min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-4 text-base tabular-nums text-slate-900 placeholder:text-slate-400 transition-colors focus:border-[#0284C7] focus:ring-2 focus:ring-[#0284C7]/20 focus:outline-none disabled:bg-slate-100"
                       />
                       {pacienteWhatsapp.length > 0 &&
                       whatsappLimpo.length < 10 ? (
@@ -1039,9 +945,9 @@ export function ConsultaPage() {
                             ))}
                           </div>
 
-                          {/* Botões de controle: empilhados no mobile, horizontais em sm+ */}
-                          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-                            <div className="flex flex-col gap-2.5 sm:flex-row">
+                          {/* Botões de controle: empilhados no mobile, flex-wrap em sm+ */}
+                          <div className="flex flex-col flex-wrap gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="flex flex-col flex-wrap gap-2.5 sm:flex-row">
                               {estadoGravacao === "gravando" ? (
                                 <button
                                   type="button"
@@ -1141,8 +1047,8 @@ export function ConsultaPage() {
                       </div>
 
                       {arquivoUpload ? (
-                        <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between">
-                          <div className="flex min-w-0 items-center gap-3">
+                        <div className="flex flex-col flex-wrap gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+                          <div className="flex min-w-0 flex-1 items-center gap-3">
                             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#0B3B60] text-white">
                               <FileAudio className="h-5 w-5" />
                             </div>
@@ -1161,23 +1067,23 @@ export function ConsultaPage() {
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2">
+                          <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
                             <button
                               type="button"
                               onClick={() => setArquivoUpload(null)}
-                              className="inline-flex min-h-[48px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                              className="inline-flex min-h-[48px] max-w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-100"
                             >
-                              <Trash2 className="h-4 w-4 text-[#DC2626]" />
+                              <Trash2 className="h-4 w-4 shrink-0 text-[#DC2626]" />
                               Remover
                             </button>
                             <button
                               type="button"
                               onClick={handleProcessarUpload}
                               disabled={!podeIniciarAtendimento || processando}
-                              className="inline-flex min-h-[48px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0B3B60] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#082C49] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 sm:flex-none"
+                              className="inline-flex min-h-[48px] max-w-full flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0B3B60] px-5 text-center text-sm font-semibold whitespace-normal text-white transition-colors hover:bg-[#082C49] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 sm:flex-none"
                             >
-                              Processar arquivo de áudio
-                              <ArrowRight className="h-4 w-4" />
+                              <span>Processar arquivo de áudio</span>
+                              <ArrowRight className="h-4 w-4 shrink-0" />
                             </button>
                           </div>
                         </div>
@@ -1186,119 +1092,15 @@ export function ConsultaPage() {
                   )}
                 </section>
 
-                {/* PASSO 3: DEMONSTRAÇÃO CLÍNICA EM 1 CLIQUE */}
-                <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
-                  <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex items-center gap-3">
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0284C7] text-sm font-bold text-white">
-                        3
-                      </span>
-                      <div>
-                        <h2 className="text-base font-bold text-[#0B3B60] sm:text-lg">
-                          Demonstração clínica em 1 clique
-                        </h2>
-                        <p className="text-xs text-slate-500">
-                          Executa o pipeline real dos 4 agentes, RAG e guardrail
-                          com casos ambulatoriais simulados
-                        </p>
-                      </div>
-                    </div>
 
-                    <button
-                      type="button"
-                      onClick={() => preencherDadosExemplo()}
-                      disabled={estadoGravacao !== "ocioso" || processando}
-                      className="inline-flex min-h-[48px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#0284C7]/40 bg-sky-50 px-4 text-xs font-semibold text-[#0B3B60] transition-colors hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <Sparkles className="h-4 w-4 text-[#0284C7]" />
-                      Preencher dados exemplo
-                    </button>
-                  </div>
+            </div>
 
-                  {carregandoSimulacoes ? (
-                    <div
-                      className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-3"
-                      aria-busy="true"
-                    >
-                      {[1, 2, 3].map((item) => (
-                        <div
-                          key={item}
-                          className="h-48 animate-pulse rounded-xl border border-slate-200 bg-slate-100"
-                        />
-                      ))}
-                    </div>
-                  ) : erroSimulacoes ? (
-                    <div className="mt-5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-4 text-sm text-[#DC2626]">
-                      <div className="flex items-start gap-2.5">
-                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                        <div>
-                          <p className="font-medium">{erroSimulacoes}</p>
-                          <button
-                            type="button"
-                            onClick={() => void buscarSimulacoes()}
-                            className="mt-3 inline-flex min-h-[48px] cursor-pointer items-center rounded-lg border border-[#FECACA] bg-white px-4 text-xs font-semibold text-[#DC2626] hover:bg-red-50"
-                          >
-                            Recarregar casos
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ) : simulacoes.length === 0 ? (
-                    <div className="mt-5 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-sm text-slate-600">
-                      Nenhum caso de simulação encontrado no backend.
-                    </div>
-                  ) : (
-                    <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
-                      {simulacoes.map((caso) => {
-                        const IconeCaso = obterIconeSimulacao(caso.id);
-                        return (
-                          <button
-                            key={caso.id}
-                            type="button"
-                            onClick={() => void handleExecutarSimulacao(caso)}
-                            disabled={
-                              !podeIniciarAtendimento ||
-                              processando ||
-                              estadoGravacao !== "ocioso"
-                            }
-                            className="group flex min-h-[48px] flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 text-left transition-colors hover:border-[#0B3B60]/50 hover:bg-slate-50/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0B3B60] disabled:cursor-not-allowed disabled:opacity-55"
-                          >
-                            <div>
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#0B3B60]/10 text-[#0B3B60] transition-colors group-hover:bg-[#0B3B60] group-hover:text-white">
-                                  <IconeCaso className="h-4 w-4" />
-                                </div>
-                                <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-600">
-                                  {caso.paciente_exemplo}
-                                </span>
-                              </div>
-                              <h3 className="mt-3 text-sm font-bold text-slate-900">
-                                {caso.titulo}
-                              </h3>
-                              <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-                                {caso.descricao}
-                              </p>
-                            </div>
-
-                            <div className="mt-4 flex items-center gap-1.5 text-xs font-semibold text-[#0284C7]">
-                              <span>Executar caso clínico</span>
-                              <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </section>
-              </>
-            )}
+            {/* COLUNA LATERAL (4 colunas no desktop) */}
+            <div className="lg:col-span-4">
+              <PainelArquiteturaVerbis />
+            </div>
           </div>
-
-          {/* COLUNA LATERAL (4 colunas no desktop) */}
-          <div className="lg:col-span-4">
-            <PainelArquiteturaVerbis />
-          </div>
-        </div>
+        )}
       </main>
     </div>
   );

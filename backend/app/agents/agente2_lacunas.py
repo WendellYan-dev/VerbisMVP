@@ -14,10 +14,16 @@ SYSTEM_INSTRUCTION_AGENTE2 = (
     "esquecidas para a queixa principal relatada (por exemplo: dor torácica sem investigação "
     "de irradiação, sudorese, dispneia ou fatores de melhora/piora; ou campos críticos marcados "
     "como 'Não informado na consulta', como alergias, antecedentes ou medicamentos em uso). "
-    "Para cada lacuna identificada, formule uma pergunta curta, direta e pronta para o médico "
-    "fazer ao paciente, classifique a prioridade como 'ALTA' ou 'MEDIA' e explique o motivo "
-    "clínico em 1 frase curta. Não sugira perguntas cujas respostas já estejam claramente "
-    "registradas na anamnese."
+    "Para cada lacuna identificada, formule uma pergunta clara, direta e pronta para o médico "
+    "fazer ao paciente, e classifique a prioridade como 'ALTA' ou 'MEDIA'. "
+    "REGRA OBRIGATÓRIA PARA O CAMPO motivo: é proibido escrever motivos telegráficos ou "
+    "genéricos de poucas palavras (como 'Avaliar angina' ou 'Investigar dor'). Redija uma "
+    "explicação clínica objetiva e completa (2 a 3 frases) detalhando obrigatoriamente: "
+    "(a) qual hipótese diagnóstica, diagnóstico diferencial ou sinal de alarme (red flag) a "
+    "pergunta investiga no contexto deste paciente; e "
+    "(b) como a resposta do paciente altera a estratificação de risco, a prioridade de exames "
+    "ou a segurança da conduta/prescrição médica. "
+    "Não sugira perguntas cujas respostas já estejam claramente registradas na anamnese."
 )
 
 

@@ -4,7 +4,7 @@ export type PrioridadePergunta = "ALTA" | "MEDIA";
 
 export type TipoSugestao = "EXAME" | "MEDICAMENTO" | "ORIENTACAO";
 
-export type StatusAuditoria = "VERIFICADO";
+export type StatusAuditoria = "VERIFICADO" | "ADICIONADO_MEDICO";
 
 export type StatusConsulta = "AGUARDANDO_REVISAO" | "APROVADA";
 
@@ -29,6 +29,93 @@ export interface SintomaItem {
   intensidade: string;
 }
 
+export interface FichaAnamneseComplementar {
+  // Dados gerais
+  idade?: string | null;
+  sexo?: string | null;
+  data_nascimento?: string | null;
+  etnia?: string | null;
+  estado_civil?: string | null;
+  filhos?: boolean | null;
+  filhos_quantidade_idades?: string | null;
+  endereco?: string | null;
+  telefone?: string | null;
+  email?: string | null;
+  profissao?: string | null;
+  indicacao?: string | null;
+  cidade_uf?: string | null;
+
+  // Sinais vitais
+  pa?: string | null;
+  fc?: string | null;
+  temperatura?: string | null;
+  peso?: string | null;
+  altura?: string | null;
+  imc?: string | null;
+
+  // Avaliação clínica
+  diabetes?: boolean | null;
+  hipertensao_arterial?: boolean | null;
+  tabagismo?: boolean | null;
+  varizes?: boolean | null;
+  epilepsia?: boolean | null;
+  hipotensao_arterial?: boolean | null;
+  proteses_dentarias?: boolean | null;
+  lesoes?: boolean | null;
+  cirurgias?: boolean | null;
+  cirurgias_descricao?: string | null;
+  cirurgias_data?: string | null;
+  tratamentos_esteticos_anteriores?: boolean | null;
+  exercicios_fisicos?: boolean | null;
+  exercicios_frequencia?: string | null;
+  ingere_liquido_frequencia?: boolean | null;
+  alimentacao_balanceada?: boolean | null;
+  ingere_alcool?: boolean | null;
+  ingere_alcool_tipo?: string | null;
+  ingere_chas?: boolean | null;
+  ingere_chas_tipo?: string | null;
+  antecedentes_alergicos?: boolean | null;
+  antecedentes_oncologicos?: boolean | null;
+  gestante?: boolean | null;
+  tratamento_medico_atual?: boolean | null;
+  usa_ou_usou_acido?: boolean | null;
+  cuidados_diarios?: boolean | null;
+  usa_anticoncepcional?: boolean | null;
+  ciclo_menstrual_regular?: boolean | null;
+  equimose?: boolean | null;
+  presenca_metais?: boolean | null;
+  problema_ortopedico?: boolean | null;
+  portador_marcapasso?: boolean | null;
+  muito_tempo_sentado?: boolean | null;
+  sensibilidade_dor?: boolean | null;
+
+  // Distúrbios
+  digestao?: boolean | null;
+  caibras?: boolean | null;
+  convulsoes?: boolean | null;
+  fibromialgia?: boolean | null;
+  ansiedade?: boolean | null;
+  depressao?: boolean | null;
+  respiratorio?: boolean | null;
+  ciclo_menstrual?: boolean | null;
+  outros_disturbios?: string | null;
+
+  // Avaliação postural
+  cifose?: boolean | null;
+  lordose?: boolean | null;
+  escoliose?: boolean | null;
+  joelho_valgo?: boolean | null;
+  joelho_varo?: boolean | null;
+  pe_cavo?: boolean | null;
+  pe_plano?: boolean | null;
+  pe_normal?: boolean | null;
+  observacoes_posturais?: string | null;
+
+  // Campos finais da ficha
+  observacoes_gerais?: string | null;
+  objetivo_principal?: string | null;
+}
+
 export interface AnamneseEstruturada {
   queixa_principal: string;
   hda: string;
@@ -37,12 +124,33 @@ export interface AnamneseEstruturada {
   medicamentos_em_uso: string;
   alergias: string[];
   habitos: string;
+  ficha_complementar?: FichaAnamneseComplementar | null;
 }
 
 export interface PerguntaSugerida {
   pergunta: string;
   prioridade: PrioridadePergunta;
   motivo: string;
+}
+
+export interface PerguntaRespondida {
+  pergunta: string;
+  prioridade: PrioridadePergunta;
+  motivo: string;
+  realizada: boolean;
+  resposta: string;
+}
+
+export interface ReavaliarLacunasRequest {
+  anamnese_atual: AnamneseEstruturada;
+  perguntas_respondidas: PerguntaRespondida[];
+}
+
+export interface ItemSugeridoAutocomplete {
+  nome: string;
+  tipo: "EXAME" | "MEDICAMENTO";
+  fonte_diretriz: string;
+  codigo_referencia: string;
 }
 
 export interface SugestaoClinica {
@@ -80,13 +188,23 @@ export interface SimulacaoResumo {
 export interface ConsultaResumoItem {
   uuid: string;
   paciente_nome: string;
+  paciente_cpf?: string | null;
   status: StatusConsulta;
   queixa_principal: string;
   criado_em: string;
 }
 
+export interface ConsultasPaginadasResponse {
+  items: ConsultaResumoItem[];
+  total: number;
+  page: number;
+  per_page: number;
+  total_pages: number;
+}
+
 export interface ProcessarSimulacaoRequest {
   paciente_nome: string;
+  paciente_cpf?: string | null;
   paciente_whatsapp: string;
   consentimento_lgpd: boolean;
   caso_id: string;
@@ -102,6 +220,7 @@ export interface ConsultaProcessadaResponse {
   uuid: string;
   status: StatusConsulta;
   paciente_nome: string;
+  paciente_cpf?: string | null;
   paciente_whatsapp: string;
   consentimento_lgpd: boolean;
   criado_em: string;
@@ -118,7 +237,9 @@ export interface DocumentoPacientePublicoResponse {
   uuid: string;
   status: "APROVADA";
   paciente_nome: string;
+  paciente_cpf?: string | null;
   criado_em: string;
   expira_em: string;
+  anamnese?: AnamneseEstruturada | null;
   documento_paciente: DocumentoPaciente;
 }

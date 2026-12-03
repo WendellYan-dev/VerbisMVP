@@ -1,7 +1,10 @@
+import math
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -11,14 +14,19 @@ from app.schemas import (
     AprovacaoMedicaRequest,
     ConsultaProcessadaResponse,
     ConsultaResumoItem,
+    ConsultasPaginadasResponse,
     DocumentoPaciente,
     DocumentoPacientePublicoResponse,
+    ItemSugeridoAutocomplete,
     PerguntaSugerida,
     ProcessarSimulacaoRequest,
+    ReavaliarLacunasRequest,
     SimulacaoResumo,
     SugestaoBloqueada,
     SugestaoClinica,
     TranscricaoDiarizada,
+    normalizar_cpf,
+    validar_e_normalizar_cpf,
 )
 from app.services.orquestrador_service import (
     CasoSimuladoNaoEncontradoError,
@@ -27,9 +35,12 @@ from app.services.orquestrador_service import (
     listar_simulacoes,
     processar_consulta_audio,
     processar_consulta_simulacao,
+    reavaliar_consulta_com_respostas,
 )
+from app.services.rag_service import sugerir_itens_autocomplete
 
 router = APIRouter(prefix="/api/consultas", tags=["Consultas"])
+rag_router = APIRouter(prefix="/api/rag", tags=["RAG"])
 
 
 def _garantir_utc(dt: datetime | None) -> datetime | None:
@@ -54,11 +65,27 @@ def _combinar_itens_unicos(itens_primarios: list[str], itens_manuais: list[str])
     return combinados
 
 
+def _consulta_db_para_resumo(consulta: ConsultaDB) -> ConsultaResumoItem:
+    anamnese_dict = (
+        consulta.anamnese_json if isinstance(consulta.anamnese_json, dict) else {}
+    )
+    queixa = str(anamnese_dict.get("queixa_principal") or "").strip()
+    return ConsultaResumoItem(
+        uuid=consulta.uuid,
+        paciente_nome=consulta.paciente_nome,
+        paciente_cpf=consulta.paciente_cpf,
+        status=consulta.status,
+        queixa_principal=queixa,
+        criado_em=_garantir_utc(consulta.criado_em),
+    )
+
+
 def _consulta_db_para_response(consulta: ConsultaDB) -> ConsultaProcessadaResponse:
     return ConsultaProcessadaResponse(
         uuid=consulta.uuid,
         status=consulta.status,
         paciente_nome=consulta.paciente_nome,
+        paciente_cpf=consulta.paciente_cpf,
         paciente_whatsapp=consulta.paciente_whatsapp,
         consentimento_lgpd=consulta.consentimento_lgpd,
         criado_em=_garantir_utc(consulta.criado_em),
@@ -89,6 +116,7 @@ def _persistir_consulta(
     paciente_whatsapp: str,
     consentimento_lgpd: bool,
     resultado: ResultadoPipelineClinico,
+    paciente_cpf: str | None = None,
 ) -> ConsultaDB:
     agora = datetime.now(timezone.utc)
     expira_em = agora + timedelta(days=7)
@@ -97,6 +125,7 @@ def _persistir_consulta(
         uuid=str(uuid4()),
         status="AGUARDANDO_REVISAO",
         paciente_nome=paciente_nome.strip(),
+        paciente_cpf=paciente_cpf,
         paciente_whatsapp=paciente_whatsapp.strip(),
         consentimento_lgpd=consentimento_lgpd,
         criado_em=agora,
@@ -122,33 +151,78 @@ def _persistir_consulta(
     return consulta
 
 
-@router.get("", response_model=list[ConsultaResumoItem])
+@router.get("", response_model=ConsultasPaginadasResponse)
 def listar_consultas(
-    limite: int = Query(default=20, ge=1, le=100),
+    page: int = Query(default=1, ge=1),
+    per_page: int = Query(default=10, ge=1, le=100),
+    q: str | None = Query(default=None),
     db: Session = Depends(get_db),
-) -> list[ConsultaResumoItem]:
+) -> ConsultasPaginadasResponse:
+    query = db.query(ConsultaDB)
+
+    if q is not None and q.strip():
+        termo = q.strip()
+        digitos = normalizar_cpf(termo)
+        tem_letras = any(ch.isalpha() for ch in termo)
+        if digitos and not tem_letras:
+            query = query.filter(
+                or_(
+                    ConsultaDB.paciente_nome.ilike(f"%{termo}%"),
+                    ConsultaDB.paciente_cpf.like(f"%{digitos}%"),
+                )
+            )
+        else:
+            query = query.filter(ConsultaDB.paciente_nome.ilike(f"%{termo}%"))
+
+    total = query.count()
+    total_pages = math.ceil(total / per_page) if total > 0 else 0
+    offset = (page - 1) * per_page
+
     consultas = (
-        db.query(ConsultaDB)
-        .order_by(ConsultaDB.criado_em.desc(), ConsultaDB.id.desc())
-        .limit(limite)
+        query.order_by(ConsultaDB.criado_em.desc(), ConsultaDB.id.desc())
+        .offset(offset)
+        .limit(per_page)
         .all()
     )
-    resumos: list[ConsultaResumoItem] = []
-    for consulta in consultas:
-        anamnese_dict = (
-            consulta.anamnese_json if isinstance(consulta.anamnese_json, dict) else {}
+
+    return ConsultasPaginadasResponse(
+        items=[_consulta_db_para_resumo(c) for c in consultas],
+        total=total,
+        page=page,
+        per_page=per_page,
+        total_pages=total_pages,
+    )
+
+
+@router.get("/buscar", response_model=list[ConsultaResumoItem])
+def buscar_consultas_paciente(
+    cpf: str | None = Query(default=None),
+    nome: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> list[ConsultaResumoItem]:
+    cpf_limpo = normalizar_cpf(cpf) if cpf is not None else None
+    nome_limpo = nome.strip() if nome is not None and nome.strip() else None
+
+    if not cpf_limpo and not nome_limpo:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Informe 'cpf' ou 'nome' para buscar consultas do paciente.",
         )
-        queixa = str(anamnese_dict.get("queixa_principal") or "").strip()
-        resumos.append(
-            ConsultaResumoItem(
-                uuid=consulta.uuid,
-                paciente_nome=consulta.paciente_nome,
-                status=consulta.status,
-                queixa_principal=queixa,
-                criado_em=_garantir_utc(consulta.criado_em),
-            )
-        )
-    return resumos
+
+    query = db.query(ConsultaDB)
+    if cpf_limpo:
+        if len(cpf_limpo) == 11:
+            query = query.filter(ConsultaDB.paciente_cpf == cpf_limpo)
+        else:
+            query = query.filter(ConsultaDB.paciente_cpf.like(f"%{cpf_limpo}%"))
+
+    if nome_limpo:
+        query = query.filter(ConsultaDB.paciente_nome.ilike(f"%{nome_limpo}%"))
+
+    consultas = (
+        query.order_by(ConsultaDB.criado_em.desc(), ConsultaDB.id.desc()).all()
+    )
+    return [_consulta_db_para_resumo(c) for c in consultas]
 
 
 @router.get("/simulacoes", response_model=list[SimulacaoResumo])
@@ -165,6 +239,7 @@ async def processar_audio(
     paciente_nome: str = Form(...),
     paciente_whatsapp: str = Form(...),
     consentimento_lgpd: bool = Form(...),
+    paciente_cpf: str | None = Form(default=None),
     audio: UploadFile = File(...),
     db: Session = Depends(get_db),
 ) -> ConsultaProcessadaResponse:
@@ -179,6 +254,14 @@ async def processar_audio(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Nome do paciente é obrigatório.",
         )
+
+    try:
+        cpf_normalizado = validar_e_normalizar_cpf(paciente_cpf)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
 
     audio_bytes = await audio.read()
     if not audio_bytes:
@@ -202,6 +285,7 @@ async def processar_audio(
     consulta = _persistir_consulta(
         db=db,
         paciente_nome=paciente_nome,
+        paciente_cpf=cpf_normalizado,
         paciente_whatsapp=paciente_whatsapp,
         consentimento_lgpd=consentimento_lgpd,
         resultado=resultado,
@@ -241,6 +325,7 @@ async def processar_simulacao(
     consulta = _persistir_consulta(
         db=db,
         paciente_nome=payload.paciente_nome,
+        paciente_cpf=payload.paciente_cpf,
         paciente_whatsapp=payload.paciente_whatsapp,
         consentimento_lgpd=payload.consentimento_lgpd,
         resultado=resultado,
@@ -377,8 +462,14 @@ def obter_documento_paciente(
         uuid=consulta.uuid,
         status="APROVADA",
         paciente_nome=consulta.paciente_nome,
+        paciente_cpf=consulta.paciente_cpf,
         criado_em=criado_em,
         expira_em=expira_em_final,
+        anamnese=(
+            AnamneseEstruturada.model_validate(consulta.anamnese_json)
+            if isinstance(consulta.anamnese_json, dict)
+            else None
+        ),
         documento_paciente=DocumentoPaciente.model_validate(
             consulta.documento_paciente_json
         ),
@@ -452,3 +543,32 @@ def aprovar_consulta(
     db.commit()
     db.refresh(consulta)
     return _consulta_db_para_response(consulta)
+
+
+@router.post(
+    "/{consulta_uuid}/reavaliar-lacunas",
+    response_model=ConsultaProcessadaResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def reavaliar_lacunas(
+    consulta_uuid: str,
+    payload: ReavaliarLacunasRequest,
+    db: Session = Depends(get_db),
+) -> ConsultaProcessadaResponse:
+    return await reavaliar_consulta_com_respostas(
+        consulta_uuid=consulta_uuid,
+        payload=payload,
+        db=db,
+    )
+
+
+@rag_router.get(
+    "/sugerir-itens",
+    response_model=list[ItemSugeridoAutocomplete],
+)
+def sugerir_itens_rag(
+    q: str = Query(default=""),
+    limite: int = Query(default=6, ge=1, le=20),
+    tipo: Literal["EXAME", "MEDICAMENTO"] | None = Query(default=None),
+) -> list[ItemSugeridoAutocomplete]:
+    return sugerir_itens_autocomplete(termo=q, limite=limite, tipo=tipo)

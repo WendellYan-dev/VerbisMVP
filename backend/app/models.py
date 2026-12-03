@@ -10,6 +10,7 @@ class ConsultaDB(Base):
     uuid = Column(String(36), unique=True, index=True, nullable=False)
     status = Column(String(30), default="AGUARDANDO_REVISAO", nullable=False)
     paciente_nome = Column(String(200), nullable=False)
+    paciente_cpf = Column(String(11), nullable=True, index=True)
     paciente_whatsapp = Column(String(30), nullable=False)
     consentimento_lgpd = Column(Boolean, nullable=False)
     criado_em = Column(DateTime(timezone=True), nullable=False)

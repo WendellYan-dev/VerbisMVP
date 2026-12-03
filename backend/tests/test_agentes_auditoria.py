@@ -3,10 +3,12 @@ from unittest.mock import MagicMock
 
 from app.agents.agente2_lacunas import (
     MAX_PERGUNTAS_SUGERIDAS,
+    SYSTEM_INSTRUCTION_AGENTE2,
     LacunasLLMOutput,
     analisar_lacunas,
 )
 from app.agents.agente3_sugestor import (
+    SYSTEM_INSTRUCTION_AGENTE3,
     SugestoesLLMOutput,
     sugerir_condutas,
 )
@@ -346,3 +348,104 @@ def test_agente4_auditoria_semantica_llm_com_mock() -> None:
     assert bloqueadas[0].motivo_bloqueio.startswith("BLOQUEADO PELO AGENTE 4:")
     kwargs_gemini = gemini_mock.models.generate_content.call_args.kwargs
     assert kwargs_gemini["config"].temperature == 0.0
+
+
+def test_enriquecimento_agentes_2_3_4_e_alergia_com_reacao() -> None:
+    # Prompts exigem detalhamento sem alucinação
+    assert "2 a 3 frases" in SYSTEM_INSTRUCTION_AGENTE2
+    assert "estratificação de risco" in SYSTEM_INSTRUCTION_AGENTE2
+    assert "2 a 4 frases" in SYSTEM_INSTRUCTION_AGENTE3
+    assert "Posologia e esquema terapêutico a serem definidos pelo médico" in SYSTEM_INSTRUCTION_AGENTE3
+
+    anamnese = _anamnese_dor_toracica(
+        alergias=["Dipirona (relata placas avermelhadas e coceira generalizada pelo corpo)"]
+    )
+    evidencias = [
+        {
+            "fonte": "PCDT",
+            "arquivo": "pcdt_analgesia.pdf",
+            "referencia": "CID-10: R07.4",
+            "conteudo": (
+                "Em dor aguda com alergia a Dipirona, considerar Paracetamol 500mg "
+                "por via oral de 6/6h (máximo 4g/dia) e monitorar dor no corpo ou sinais de alarme."
+            ),
+        },
+        {
+            "fonte": "PCDT",
+            "arquivo": "pcdt_analgesia.pdf",
+            "referencia": "CID-10: R07.4",
+            "conteudo": "Dipirona sódica 500mg via oral de 6/6h em pacientes sem hipersensibilidade.",
+        },
+    ]
+
+    # Agente 2 retorna motivo clínico detalhado (impacto diagnóstico/terapêutico)
+    saida_ag2 = LacunasLLMOutput(
+        perguntas_sugeridas=[
+            PerguntaSugerida(
+                pergunta="A dor irradia para braço esquerdo, pescoço ou mandíbula?",
+                prioridade="ALTA",
+                motivo=(
+                    "Investiga irradiação clássica associada à síndrome coronariana aguda (red flag). "
+                    "A confirmação positiva eleva a estratificação de risco imediato e prioriza ECG e troponina."
+                ),
+            )
+        ]
+    )
+    lacunas = analisar_lacunas(anamnese, gemini_client=_criar_mock_gemini(saida_ag2))
+    assert len(lacunas) == 1
+    assert "estratificação de risco" in lacunas[0].motivo
+
+    # Agente 3 gera justificativa clínica detalhada + posologia lastreada no RAG
+    saida_ag3 = SugestoesLLMOutput(
+        sugestoes=[
+            SugestaoClinica(
+                id="sug-1",
+                tipo="MEDICAMENTO",
+                nome="Paracetamol 500mg — dor no corpo e analgesia",
+                justificativa=(
+                    "Diante de dor torácica aguda intensa e alergia declarada à Dipirona, "
+                    "o Paracetamol 500mg via oral de 6/6h (dose máxima de 4g/dia conforme diretriz) "
+                    "constitui alternativa analgésica segura com lastro no PCDT."
+                ),
+                fonte_diretriz="PCDT",
+                codigo_referencia="CID-10: R07.4",
+                trecho_comprobatorio=(
+                    "considerar Paracetamol 500mg por via oral de 6/6h (máximo 4g/dia) "
+                    "e monitorar dor no corpo ou sinais de alarme"
+                ),
+            ),
+            SugestaoClinica(
+                id="sug-2",
+                tipo="MEDICAMENTO",
+                nome="Dipirona sódica 500mg",
+                justificativa="Analgésico de primeira linha em pacientes sem alergia.",
+                fonte_diretriz="PCDT",
+                codigo_referencia="CID-10: R07.4",
+                trecho_comprobatorio="Dipirona sódica 500mg via oral de 6/6h em pacientes sem hipersensibilidade.",
+            ),
+        ]
+    )
+    sugestoes_ag3 = sugerir_condutas(
+        anamnese=anamnese,
+        evidencias_rag=evidencias,
+        gemini_client=_criar_mock_gemini(saida_ag3),
+    )
+    assert len(sugestoes_ag3) == 2
+
+    # Agente 4 aprova Paracetamol (mesmo contendo "corpo" no nome, sem falso bloqueio pela reação!)
+    # e bloqueia Dipirona pela substância principal antes dos parênteses
+    aprovadas, bloqueadas = auditar_sugestoes(
+        anamnese=anamnese,
+        sugestoes_brutas=sugestoes_ag3,
+        evidencias_rag=evidencias,
+    )
+    assert len(aprovadas) == 1
+    assert "Paracetamol" in aprovadas[0].nome
+    assert "6/6h" in aprovadas[0].justificativa
+    assert aprovadas[0].fonte_diretriz == "PCDT"
+    assert aprovadas[0].codigo_referencia == "CID-10: R07.4"
+
+    assert len(bloqueadas) == 1
+    assert bloqueadas[0].item_original == "Dipirona sódica 500mg"
+    assert "Dipirona" in bloqueadas[0].motivo_bloqueio
+
