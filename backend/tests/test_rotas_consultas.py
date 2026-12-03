@@ -864,3 +864,28 @@ def test_paginacao_e_busca_por_nome_ou_cpf(
     resp_por_nome = client.get("/api/consultas/buscar", params={"nome": "beatriz"})
     assert resp_por_nome.status_code == 200
     assert [item["uuid"] for item in resp_por_nome.json()] == [c2["uuid"]]
+
+
+def test_documento_paciente_rascunho_completo_com_sinais_alerta() -> None:
+    anamnese = _anamnese_padrao()
+    doc = orquestrador_service._montar_documento_paciente_rascunho(
+        anamnese=anamnese,
+        sugestoes_aprovadas=[],
+    )
+
+    assert "Motivo do atendimento:" in doc.resumo_clinico
+    assert "Dor retroesternal opressiva" in doc.resumo_clinico
+    assert "Hipertensão arterial há 10 anos" in doc.resumo_clinico
+    assert "Enalapril 10mg pela manhã" in doc.resumo_clinico
+    assert "Dipirona" in doc.resumo_clinico
+
+    assert "Cuidados gerais e seguimento:" in doc.orientacoes_paciente
+    assert "Sinais de alerta" in doc.orientacoes_paciente
+    assert "Falta de ar intensa" in doc.orientacoes_paciente
+    assert "reação alérgica" in doc.orientacoes_paciente
+    assert "Dipirona" in doc.orientacoes_paciente
+
+    # Princípio Human-in-the-Loop preservado antes da aprovação médica
+    assert doc.exames_solicitados == []
+    assert doc.prescricao_aprovada == []
+

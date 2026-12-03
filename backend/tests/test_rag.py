@@ -9,6 +9,8 @@ from app.services.rag_service import (
     _montar_query_fts5,
     buscar_evidencias,
     expandir_termos_clinicos,
+    normalizar_metadados_clinicos,
+    sugerir_itens_autocomplete,
 )
 
 TESTS_DIR = Path(__file__).resolve().parent
@@ -140,3 +142,120 @@ def test_busca_balanceada_por_fonte_e_expansao_semantica(tmp_path: Path) -> None
     fontes_codigos = [ev for ev in evidencias if ev.fonte != "PCDT"]
     assert len(fontes_pcdt) == 4
     assert len(fontes_codigos) == 4
+
+
+def test_normalizar_metadados_clinicos_todas_fontes() -> None:
+    # 1. ROI_ANS com linha de Excel sem DUT -> ("ROI", "RN 465/2021")
+    fonte_roi, cod_roi = normalizar_metadados_clinicos(
+        fonte="ROI_ANS — anexo_i_rol_2021rn_465-2021_rn683-2026 (1).xlsx",
+        referencia="Anexo I_Rol de Procedimentos - Linha 66",
+        conteudo="PROCEDIMENTO: ACONSELHAMENTO GENÉTICO | AMB: AMB | SUBGRUPO: CONSULTAS",
+    )
+    assert (fonte_roi, cod_roi) == ("ROI", "RN 465/2021")
+
+    # 2. ROI_ANS com DUT -> ("ROI", "DUT 64")
+    fonte_roi_dut, cod_roi_dut = normalizar_metadados_clinicos(
+        fonte="ROI_ANS",
+        arquivo="anexo_i_rol_2021rn_465-2021_rn683-2026 (1).xlsx",
+        referencia="Anexo I_Rol de Procedimentos - Linha 7",
+        conteudo="PROCEDIMENTO: HOSPITAL-DIA PSIQUIÁTRICO | DUT: 64 | HCO: HCO",
+    )
+    assert (fonte_roi_dut, cod_roi_dut) == ("ROI", "DUT 64")
+
+    # 3. PCDT com Página/Linha e CID-10 C82.0 -> ("PCDT", "CID-10: C82.0")
+    fonte_pcdt, cod_pcdt = normalizar_metadados_clinicos(
+        fonte="PCDT — Medicamentos_CID_PCDT_Atual_26_10_2026.xlsx",
+        referencia="Página1 - Linha 4491",
+        conteudo=(
+            "Formato: PCDT | Diretriz: Linfoma Folicular | Código da CID-10: C82.0 | "
+            "Medicamento: Rituximabe 500 mg"
+        ),
+    )
+    assert (fonte_pcdt, cod_pcdt) == ("PCDT", "CID-10: C82.0")
+
+    # 4. PCDT sem código numérico -> ("PCDT", "Protocolo MS")
+    fonte_pcdt_fb, cod_pcdt_fb = normalizar_metadados_clinicos(
+        fonte="PCDT",
+        arquivo="PCDT.xlsx",
+        referencia="PCDT - Linha 2",
+        conteudo="Nome: Acidentes Escorpiônicos | Status: Conitec | Tipo: PCDT",
+    )
+    assert (fonte_pcdt_fb, cod_pcdt_fb) == ("PCDT", "Protocolo MS")
+
+    # 5. SIGTAP código direto -> ("SIGTAP", "202031209")
+    fonte_sigtap, cod_sigtap = normalizar_metadados_clinicos(
+        fonte="SIGTAP",
+        referencia="202031209",
+    )
+    assert (fonte_sigtap, cod_sigtap) == ("SIGTAP", "202031209")
+
+    # 6. SIGTAP planilha de mapeamento -> extrai Código Sigtap Final
+    fonte_sigtap_map, cod_sigtap_map = normalizar_metadados_clinicos(
+        fonte="SIGTAP",
+        arquivo="MAPEAMENTO TUSS x SIGTAP  2017 04.xlsx",
+        referencia="Mapeamento ativos - 10101012",
+        conteudo=(
+            "Código TUSS: 10101012 | Termo TUSS: Consulta em consultório | "
+            "Código Sigtap Final: 0301010013 | Procedimento Sigtap Final: CONSULTA"
+        ),
+    )
+    assert (fonte_sigtap_map, cod_sigtap_map) == ("SIGTAP", "0301010013")
+
+    # 7. TUSS código direto -> ("TUSS", "40101010")
+    fonte_tuss, cod_tuss = normalizar_metadados_clinicos(
+        fonte="TUSS",
+        referencia="40101010",
+    )
+    assert (fonte_tuss, cod_tuss) == ("TUSS", "40101010")
+
+
+def test_autocomplete_retorna_sigla_limpa_e_nome_medicamento(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "indice_autocomplete.db"
+    conn = sqlite3.connect(str(db_path))
+    try:
+        conn.execute(
+            "CREATE VIRTUAL TABLE documentos_fts USING fts5(fonte, arquivo, referencia, conteudo);"
+        )
+        conn.execute(
+            "INSERT INTO documentos_fts VALUES (?, ?, ?, ?)",
+            (
+                "PCDT",
+                "Medicamentos_CID_PCDT_Atual_26_10_2026.xlsx",
+                "Página1 - Linha 4491",
+                (
+                    "Formato: PCDT | Diretriz: Linfoma Folicular | "
+                    "Código da CID-10: C82.0 | Medicamento: Rituximabe solução injetável 500 mg"
+                ),
+            ),
+        )
+        conn.execute(
+            "INSERT INTO documentos_fts VALUES (?, ?, ?, ?)",
+            (
+                "ROI_ANS",
+                "anexo_i_rol_2021rn_465-2021_rn683-2026 (1).xlsx",
+                "Anexo I_Rol de Procedimentos - Linha 66",
+                "PROCEDIMENTO: ELETROCARDIOGRAMA CONVENCIONAL DE 12 DERIVAÇÕES | AMB: AMB",
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    meds = sugerir_itens_autocomplete(
+        "rituximabe", limite=5, tipo="MEDICAMENTO", db_path=db_path
+    )
+    assert len(meds) == 1
+    assert meds[0].nome == "Rituximabe solução injetável 500 mg"
+    assert meds[0].tipo == "MEDICAMENTO"
+    assert meds[0].fonte_diretriz == "PCDT"
+    assert meds[0].codigo_referencia == "CID-10: C82.0"
+
+    exames = sugerir_itens_autocomplete(
+        "eletrocardiograma", limite=5, tipo="EXAME", db_path=db_path
+    )
+    assert len(exames) == 1
+    assert exames[0].fonte_diretriz == "ROI"
+    assert exames[0].codigo_referencia == "RN 465/2021"
+

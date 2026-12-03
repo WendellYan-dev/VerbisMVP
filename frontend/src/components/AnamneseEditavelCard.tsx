@@ -8,11 +8,14 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import type { AnamneseEstruturada, SintomaItem } from "../types/consulta";
+import { AcordeaoToggleButton } from "./AcordeaoToggleButton";
 
 interface AnamneseEditavelCardProps {
   anamnese: AnamneseEstruturada;
   onChange: (novaAnamnese: AnamneseEstruturada) => void;
   disabled?: boolean;
+  aberto?: boolean;
+  onAlternar?: () => void;
 }
 
 const TEXTO_NAO_INFORMADO = "não informado na consulta";
@@ -25,8 +28,14 @@ export function AnamneseEditavelCard({
   anamnese,
   onChange,
   disabled = false,
+  aberto,
+  onAlternar,
 }: AnamneseEditavelCardProps) {
   const [novaAlergia, setNovaAlergia] = useState("");
+  const [abertoLocal, setAbertoLocal] = useState(true);
+  const expandido = aberto !== undefined ? aberto : abertoLocal;
+  const alternar = onAlternar ?? (() => setAbertoLocal((prev) => !prev));
+  const painelId = "painel-anamnese-estruturada";
 
   const atualizarCampoTexto = (
     campo:
@@ -100,32 +109,52 @@ export function AnamneseEditavelCard({
     }`;
 
   const temAlergias = anamnese.alergias.length > 0;
+  const totalSintomas = anamnese.sintomas.length;
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-        <div className="flex items-start gap-3">
+      <div
+        className={`flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between ${
+          expandido ? "border-b border-slate-100 pb-4" : ""
+        }`}
+      >
+        <div className="flex min-w-0 items-start gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0B3B60] text-white">
             <ClipboardList className="h-5 w-5" />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base font-bold text-[#0B3B60] sm:text-lg">
                 Anamnese estruturada editável
               </h2>
-              <span className="rounded-full border border-[#0B3B60]/20 bg-[#0B3B60]/5 px-2.5 py-0.5 text-xs font-semibold text-[#0B3B60]">
-                Agente 1 — Escriba
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-slate-600">
+                {totalSintomas} {totalSintomas === 1 ? "sintoma" : "sintomas"}
+              </span>
+              <span
+                className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold tabular-nums ${
+                  temAlergias
+                    ? "border-[#FECACA] bg-[#FEF2F2] text-[#DC2626]"
+                    : "border-slate-200 bg-slate-50 text-slate-600"
+                }`}
+              >
+                {anamnese.alergias.length}{" "}
+                {anamnese.alergias.length === 1 ? "alergia" : "alergias"}
               </span>
             </div>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Extraída apenas de fatos explícitos da fala. Edite livremente
-              antes da aprovação médica.
-            </p>
+         
           </div>
         </div>
+
+        <AcordeaoToggleButton
+          aberto={expandido}
+          onToggle={alternar}
+          controlsId={painelId}
+          tituloSecao="Anamnese estruturada editável"
+        />
       </div>
 
-      <div className="mt-5 space-y-5">
+      {expandido ? (
+        <div id={painelId} className="mt-5 space-y-5">
         {/* Queixa Principal */}
         <div>
           <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
@@ -464,6 +493,7 @@ export function AnamneseEditavelCard({
           />
         </div>
       </div>
+      ) : null}
     </section>
   );
 }

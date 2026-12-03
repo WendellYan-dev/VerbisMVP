@@ -60,16 +60,22 @@
   }
 }
 
+.print-only {
+  display: none;
+}
+
 @media print {
   @page {
-    size: A4;
-    margin: 14mm;
+    size: A4 portrait;
+    margin: 12mm;
   }
 
   html,
   body {
     background: #ffffff !important;
     color: #0f172a !important;
+    font-size: 10pt;
+    line-height: 1.38;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
@@ -78,14 +84,37 @@
     display: none !important;
   }
 
+  .print-only {
+    display: block !important;
+  }
+
   .print-break-avoid {
     break-inside: avoid;
     page-break-inside: avoid;
   }
 
+  .ficha-a4-container {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .ficha-a4-container h1,
+  .ficha-a4-container h2,
+  .ficha-a4-container h3 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
   .print-clean-card {
     box-shadow: none !important;
-    border-color: #cbd5e1 !important;
+    border-color: #334155 !important;
     background: #ffffff !important;
   }
 }

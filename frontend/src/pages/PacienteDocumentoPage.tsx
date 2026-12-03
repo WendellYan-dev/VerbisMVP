@@ -1,25 +1,18 @@
 import {
   AlertCircle,
   ArrowLeft,
-  Calendar,
   Check,
-  CheckCircle2,
   Clock,
   Copy,
-  FileText,
-  FlaskConical,
-  HeartHandshake,
   MessageCircle,
-  Pill,
   Printer,
   RefreshCw,
   ShieldAlert,
-  ShieldCheck,
   Stethoscope,
-  User,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { FichaAnamneseDocumento } from "../components/FichaAnamneseDocumento";
 import { ApiError, obterConsulta } from "../services/api";
 import type { ConsultaProcessadaResponse } from "../types/consulta";
 
@@ -36,17 +29,6 @@ function formatarDataHora(isoString: string | null): string {
   }).format(data);
 }
 
-function formatarTelefoneExibicao(valor: string): string {
-  const digitos = valor.replace(/\D/g, "");
-  if (digitos.length === 11) {
-    return `(${digitos.slice(0, 2)}) ${digitos.slice(2, 7)}-${digitos.slice(7)}`;
-  }
-  if (digitos.length === 10) {
-    return `(${digitos.slice(0, 2)}) ${digitos.slice(2, 6)}-${digitos.slice(6)}`;
-  }
-  return valor;
-}
-
 function normalizarWhatsAppParaWaMe(telefone: string): string {
   const digitos = telefone.replace(/\D/g, "");
   if (!digitos) return "";
@@ -54,14 +36,6 @@ function normalizarWhatsAppParaWaMe(telefone: string): string {
     return `55${digitos}`;
   }
   return digitos;
-}
-
-function calcularDiasRestantes(expiraEm: string | null): number | null {
-  if (!expiraEm) return null;
-  const fim = new Date(expiraEm).getTime();
-  if (Number.isNaN(fim)) return null;
-  const diffMs = fim - Date.now();
-  return Math.ceil(diffMs / (1000 * 60 * 60 * 24));
 }
 
 export function PacienteDocumentoPage() {
@@ -114,11 +88,6 @@ export function PacienteDocumentoPage() {
     return timestamp < Date.now();
   }, [consulta?.expira_em]);
 
-  const diasRestantes = useMemo(
-    () => calcularDiasRestantes(consulta?.expira_em ?? null),
-    [consulta?.expira_em]
-  );
-
   const urlAtual =
     typeof window !== "undefined" ? window.location.href : "";
 
@@ -127,7 +96,7 @@ export function PacienteDocumentoPage() {
     const numero = normalizarWhatsAppParaWaMe(consulta.paciente_whatsapp);
     const mensagem = [
       `Olá, ${consulta.paciente_nome}!`,
-      `Segue o link seguro com o resumo clínico e orientações da sua consulta no Verbis (disponível por 7 dias):`,
+      `Segue o link seguro com a ficha clínica e orientações da sua consulta no Verbis (disponível por 7 dias):`,
       urlAtual,
     ].join("\n\n");
     const base = numero ? `https://wa.me/${numero}` : "https://wa.me/";
@@ -150,10 +119,10 @@ export function PacienteDocumentoPage() {
   };
 
   return (
-    <div className="min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] text-slate-900">
+    <div className="min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] text-slate-900 print:bg-white">
       {/* Barra superior (oculta na impressão PDF) */}
       <header className="no-print border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
           <Link
             to="/"
             className="inline-flex min-h-[48px] items-center gap-2.5 text-[#0B3B60] transition-opacity hover:opacity-85"
@@ -171,22 +140,35 @@ export function PacienteDocumentoPage() {
             </div>
           </Link>
 
-          <Link
-            to="/"
-            className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-[#0B3B60] transition-colors hover:bg-slate-50"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            Nova consulta
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            {uuid ? (
+              <Link
+                to={`/consulta/${uuid}`}
+                aria-label="Voltar para revisão da consulta"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100/80 hover:text-[#0B3B60] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0B3B60]"
+              >
+                <ArrowLeft className="h-4 w-4 shrink-0" />
+                <span className="sm:hidden">Revisão</span>
+                <span className="hidden sm:inline">Voltar à consulta</span>
+              </Link>
+            ) : null}
+
+            <Link
+              to="/"
+              className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-[#0B3B60] transition-colors hover:bg-slate-50"
+            >
+              Nova consulta
+            </Link>
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-8">
+      <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8 print:max-w-none print:p-0">
         {/* Estado de Carregamento */}
         {carregando ? (
           <section
             aria-busy="true"
-            className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs"
+            className="mx-auto max-w-[210mm] space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs"
           >
             <div className="h-7 w-64 animate-pulse rounded bg-slate-200" />
             <div className="h-16 w-full animate-pulse rounded-xl bg-slate-100" />
@@ -197,7 +179,7 @@ export function PacienteDocumentoPage() {
           /* Estado de Erro (404 / Rede) */
           <section
             role="alert"
-            className="rounded-2xl border border-[#FECACA] bg-white p-6 shadow-xs sm:p-8"
+            className="mx-auto max-w-[210mm] rounded-2xl border border-[#FECACA] bg-white p-6 shadow-xs sm:p-8"
           >
             <div className="flex items-start gap-3.5">
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#FEF2F2] text-[#DC2626]">
@@ -234,7 +216,7 @@ export function PacienteDocumentoPage() {
           </section>
         ) : !consulta ? null : consulta.status !== "APROVADA" ? (
           /* Consulta ainda não aprovada pelo médico */
-          <section className="rounded-2xl border border-[#FDE68A] bg-white p-6 shadow-xs sm:p-8">
+          <section className="mx-auto max-w-[210mm] rounded-2xl border border-[#FDE68A] bg-white p-6 shadow-xs sm:p-8">
             <div className="flex items-start gap-3.5">
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#FFFBEB] text-[#D97706]">
                 <Clock className="h-6 w-6" />
@@ -268,7 +250,7 @@ export function PacienteDocumentoPage() {
           </section>
         ) : documentoExpirado ? (
           /* Documento expirado (> 7 dias) */
-          <section className="rounded-2xl border border-[#FECACA] bg-white p-6 shadow-xs sm:p-8">
+          <section className="mx-auto max-w-[210mm] rounded-2xl border border-[#FECACA] bg-white p-6 shadow-xs sm:p-8">
             <div className="flex items-start gap-3.5">
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#FEF2F2] text-[#DC2626]">
                 <ShieldAlert className="h-6 w-6" />
@@ -296,29 +278,26 @@ export function PacienteDocumentoPage() {
             </div>
           </section>
         ) : (
-          /* DOCUMENTO APROVADO DO PACIENTE */
-          <div className="space-y-6">
+          /* DOCUMENTO APROVADO DO PACIENTE (FICHA A4 PADRONIZADA) */
+          <div className="space-y-5 print:space-y-0">
             {/* Barra de ações (PDF + WhatsApp + Copiar link) — oculta na impressão */}
-            <section className="no-print rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
+            <section className="no-print mx-auto max-w-[210mm] rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-sm font-bold text-[#0B3B60]">
-                    Compartilhar ou salvar documento
+                    Compartilhar ou salvar documento em PDF
                   </h2>
-                  <p className="text-xs text-slate-500">
-                    Salve em PDF pelo navegador ou envie o link gratuitamente no
-                    WhatsApp do paciente.
-                  </p>
+               
                 </div>
 
-                <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap">
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
                   <button
                     type="button"
                     onClick={handleImprimirPdf}
                     className="inline-flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0B3B60] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#082C49] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0B3B60]"
                   >
-                    <Printer className="h-4 w-4" />
-                    Salvar / Imprimir PDF
+                    <Printer className="h-4 w-4 shrink-0" />
+                    <span>Salvar / Imprimir PDF</span>
                   </button>
 
                   <a
@@ -327,8 +306,8 @@ export function PacienteDocumentoPage() {
                     rel="noopener noreferrer"
                     className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#059669] px-5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#059669]"
                   >
-                    <MessageCircle className="h-4 w-4" />
-                    Enviar no WhatsApp
+                    <MessageCircle className="h-4 w-4 shrink-0" />
+                    <span>Enviar no WhatsApp</span>
                   </a>
 
                   <button
@@ -338,13 +317,13 @@ export function PacienteDocumentoPage() {
                   >
                     {linkCopiado ? (
                       <>
-                        <Check className="h-4 w-4 text-[#059669]" />
-                        Link copiado
+                        <Check className="h-4 w-4 shrink-0 text-[#059669]" />
+                        <span>Link copiado</span>
                       </>
                     ) : (
                       <>
-                        <Copy className="h-4 w-4" />
-                        Copiar link
+                        <Copy className="h-4 w-4 shrink-0" />
+                        <span>Copiar link</span>
                       </>
                     )}
                   </button>
@@ -352,225 +331,21 @@ export function PacienteDocumentoPage() {
               </div>
             </section>
 
-            {/* Aviso de expiração em 7 dias (LGPD) */}
-            <section
-              role="note"
-              className="print-break-avoid flex items-start gap-3 rounded-2xl border border-[#FDE68A] bg-[#FFFBEB] p-4 text-sm text-amber-950"
-            >
-              <Clock className="mt-0.5 h-5 w-5 shrink-0 text-[#D97706]" />
-              <div className="min-w-0 flex-1">
-                <p className="font-bold text-amber-950">
-                  Link temporário válido por 7 dias (LGPD)
-                  {diasRestantes !== null && diasRestantes > 0
-                    ? ` — expira em ${diasRestantes} ${
-                        diasRestantes === 1 ? "dia" : "dias"
-                      }`
-                    : ""}
-                </p>
-                <p className="mt-0.5 text-xs leading-relaxed text-amber-900/90">
-                  Por privacidade dos seus dados de saúde, este documento ficará
-                  acessível até{" "}
-                  <strong>{formatarDataHora(consulta.expira_em)}</strong>.
-                  Recomendamos clicar em{" "}
-                  <strong>&ldquo;Salvar / Imprimir PDF&rdquo;</strong> para
-                  guardar sua cópia pessoal.
-                </p>
-              </div>
-            </section>
+       
 
-            {/* Cabeçalho Clínico do Documento (visível também no PDF) */}
-            <article className="print-clean-card rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-8">
-              <header className="border-b border-slate-200 pb-6">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#0B3B60] text-white">
-                      <FileText className="h-6 w-6" />
-                    </div>
-                    <div>
-                      <p className="text-xs font-bold tracking-wider text-[#0D9488] uppercase">
-                        Verbis · Registro Clínico Pós-Consulta
-                      </p>
-                      <h1 className="text-xl font-extrabold text-[#0B3B60] sm:text-2xl">
-                        Resumo e Orientações ao Paciente
-                      </h1>
-                    </div>
-                  </div>
-
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-1 text-xs font-bold text-[#059669]">
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    Revisado e Aprovado pelo Médico
-                  </span>
-                </div>
-
-                <dl className="mt-5 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-4 text-sm sm:grid-cols-3">
-                  <div>
-                    <dt className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
-                      <User className="h-3.5 w-3.5 text-[#0B3B60]" />
-                      Paciente
-                    </dt>
-                    <dd className="mt-0.5 font-bold text-slate-900">
-                      {consulta.paciente_nome}
-                    </dd>
-                  </div>
-
-                  <div>
-                    <dt className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
-                      <Calendar className="h-3.5 w-3.5 text-[#0284C7]" />
-                      Data do atendimento
-                    </dt>
-                    <dd className="mt-0.5 font-semibold text-slate-800">
-                      {formatarDataHora(consulta.criado_em)}
-                    </dd>
-                  </div>
-
-                  <div>
-                    <dt className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
-                      <MessageCircle className="h-3.5 w-3.5 text-[#059669]" />
-                      WhatsApp cadastrado
-                    </dt>
-                    <dd className="mt-0.5 font-semibold text-slate-800">
-                      {formatarTelefoneExibicao(consulta.paciente_whatsapp)}
-                    </dd>
-                  </div>
-                </dl>
-              </header>
-
-              {/* OS 4 BLOCOS SEMÂNTICOS data-libras-block (preparados para feature futura, sem widget de Libras) */}
-              <div className="mt-6 space-y-6">
-                {/* Bloco 1: Resumo Clínico */}
-                <section
-                  data-libras-block="resumo-clinico"
-                  className="print-break-avoid rounded-xl border border-slate-200 bg-white p-5"
-                >
-                  <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0B3B60]/10 text-[#0B3B60]">
-                      <Stethoscope className="h-4 w-4" />
-                    </div>
-                    <h2 className="text-base font-bold text-[#0B3B60]">
-                      Resumo Clínico
-                    </h2>
-                  </div>
-                  <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-slate-700 sm:text-base">
-                    {consulta.documento_paciente.resumo_clinico.trim() ||
-                      "Nenhum resumo clínico adicional foi registrado."}
-                  </p>
-                </section>
-
-                {/* Bloco 2: Orientações ao Paciente */}
-                <section
-                  data-libras-block="orientacoes-paciente"
-                  className="print-break-avoid rounded-xl border border-slate-200 bg-white p-5"
-                >
-                  <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-[#0D9488]">
-                      <HeartHandshake className="h-4 w-4" />
-                    </div>
-                    <h2 className="text-base font-bold text-[#0B3B60]">
-                      Orientações ao Paciente
-                    </h2>
-                  </div>
-                  <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-slate-700 sm:text-base">
-                    {consulta.documento_paciente.orientacoes_paciente.trim() ||
-                      "Siga as recomendações discutidas durante a consulta e retorne em caso de piora dos sintomas."}
-                  </p>
-                </section>
-
-                {/* Bloco 3: Exames Solicitados */}
-                <section
-                  data-libras-block="exames-solicitados"
-                  className="print-break-avoid rounded-xl border border-slate-200 bg-white p-5"
-                >
-                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                    <div className="flex items-center gap-2.5">
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-[#0284C7]">
-                        <FlaskConical className="h-4 w-4" />
-                      </div>
-                      <h2 className="text-base font-bold text-[#0B3B60]">
-                        Exames Solicitados
-                      </h2>
-                    </div>
-                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
-                      {consulta.documento_paciente.exames_solicitados.length}
-                    </span>
-                  </div>
-
-                  {consulta.documento_paciente.exames_solicitados.length ===
-                  0 ? (
-                    <p className="mt-3 text-sm text-slate-500">
-                      Nenhum exame complementar solicitado nesta consulta.
-                    </p>
-                  ) : (
-                    <ul className="mt-3 space-y-2.5">
-                      {consulta.documento_paciente.exames_solicitados.map(
-                        (exame, idx) => (
-                          <li
-                            key={`exame-${idx}`}
-                            className="flex items-start gap-2.5 rounded-lg border border-sky-100 bg-sky-50/40 px-3.5 py-2.5 text-sm font-medium text-slate-800"
-                          >
-                            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#0284C7]" />
-                            <span>{exame}</span>
-                          </li>
-                        )
-                      )}
-                    </ul>
-                  )}
-                </section>
-
-                {/* Bloco 4: Prescrição Aprovada */}
-                <section
-                  data-libras-block="prescricao-aprovada"
-                  className="print-break-avoid rounded-xl border border-slate-200 bg-white p-5"
-                >
-                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                    <div className="flex items-center gap-2.5">
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-[#059669]">
-                        <Pill className="h-4 w-4" />
-                      </div>
-                      <h2 className="text-base font-bold text-[#0B3B60]">
-                        Prescrição Aprovada
-                      </h2>
-                    </div>
-                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
-                      {consulta.documento_paciente.prescricao_aprovada.length}
-                    </span>
-                  </div>
-
-                  {consulta.documento_paciente.prescricao_aprovada.length ===
-                  0 ? (
-                    <p className="mt-3 text-sm text-slate-500">
-                      Nenhuma prescrição medicamentosa incluída neste documento.
-                    </p>
-                  ) : (
-                    <ul className="mt-3 space-y-2.5">
-                      {consulta.documento_paciente.prescricao_aprovada.map(
-                        (medicamento, idx) => (
-                          <li
-                            key={`med-${idx}`}
-                            className="flex items-start gap-2.5 rounded-lg border border-emerald-100 bg-emerald-50/40 px-3.5 py-2.5 text-sm font-medium text-slate-800"
-                          >
-                            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#059669]" />
-                            <span>{medicamento}</span>
-                          </li>
-                        )
-                      )}
-                    </ul>
-                  )}
-                </section>
-              </div>
-
-              {/* Rodapé de rastreabilidade e conformidade */}
-              <footer className="mt-8 border-t border-slate-200 pt-4 text-xs text-slate-500">
-                <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                  <span>
-                    Documento gerado via <strong>Verbis</strong> com revisão e
-                    aprovação médica explícita (Resolução CFM nº 2.454/2026).
-                  </span>
-                  <span className="font-mono text-[11px] text-slate-400">
-                    Ref.: {consulta.uuid}
-                  </span>
-                </div>
-              </footer>
-            </article>
+            {/* Ficha A4 Padronizada com os 4 blocos data-libras-block */}
+            <FichaAnamneseDocumento
+              pacienteNome={consulta.paciente_nome}
+              pacienteCpf={consulta.paciente_cpf}
+              pacienteWhatsapp={consulta.paciente_whatsapp}
+              criadoEm={consulta.criado_em}
+              expiraEm={consulta.expira_em}
+              status={consulta.status}
+              consultaUuid={consulta.uuid}
+              anamnese={consulta.anamnese}
+              documentoPaciente={consulta.documento_paciente}
+              incluirAtributosLibras
+            />
           </div>
         )}
       </main>

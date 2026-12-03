@@ -9,11 +9,15 @@ import {
   X,
 } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { sugerirItensClinicos } from "../services/api";
+import {
+  normalizarExibicaoFonte,
+  sugerirItensClinicos,
+} from "../services/api";
 import type {
   ItemSugeridoAutocomplete,
   SugestaoClinica,
 } from "../types/consulta";
+import { AcordeaoToggleButton } from "./AcordeaoToggleButton";
 
 type CategoriaManual = "EXAME" | "MEDICAMENTO";
 
@@ -21,18 +25,25 @@ interface AdicionarCondutaManualCardProps {
   sugestoesExistentes: SugestaoClinica[];
   onAdicionar: (novaSugestao: SugestaoClinica) => void;
   disabled?: boolean;
-}
-
-function extrairSiglaFonte(fonteDiretriz: string): string {
-  const primeira = fonteDiretriz.split("—")[0]?.trim() || fonteDiretriz.trim();
-  return primeira.slice(0, 16) || "BASE";
+  aberto?: boolean;
+  onAlternar?: () => void;
 }
 
 export function AdicionarCondutaManualCard({
   sugestoesExistentes,
   onAdicionar,
   disabled = false,
+  aberto,
+  onAlternar,
 }: AdicionarCondutaManualCardProps) {
+  const [abertoLocal, setAbertoLocal] = useState(true);
+  const expandido = aberto !== undefined ? aberto : abertoLocal;
+  const alternar = onAlternar ?? (() => setAbertoLocal((prev) => !prev));
+  const painelId = "painel-adicionar-conduta-manual";
+
+  const totalManuais = sugestoesExistentes.filter(
+    (item) => item.status_auditoria === "ADICIONADO_MEDICO"
+  ).length;
   const [categoria, setCategoria] = useState<CategoriaManual>("EXAME");
   const [texto, setTexto] = useState("");
   const [referenciaVinculada, setReferenciaVinculada] =
@@ -157,6 +168,13 @@ export function AdicionarCondutaManualCard({
       return;
     }
 
+    const refNorm = referenciaVinculada
+      ? normalizarExibicaoFonte(
+          referenciaVinculada.fonte_diretriz,
+          referenciaVinculada.codigo_referencia
+        )
+      : null;
+
     const novaConduta: SugestaoClinica = {
       id: `med-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       tipo: categoria,
@@ -164,10 +182,10 @@ export function AdicionarCondutaManualCard({
       justificativa: referenciaVinculada
         ? "Conduta adicionada pelo médico responsável com referência na base clínica local."
         : "Conduta incluída manualmente pelo médico responsável durante a revisão.",
-      fonte_diretriz: referenciaVinculada?.fonte_diretriz || "Decisão Médica",
-      codigo_referencia: referenciaVinculada?.codigo_referencia || "Manual",
-      trecho_comprobatorio: referenciaVinculada
-        ? `Referência selecionada pelo médico: ${referenciaVinculada.nome} (${referenciaVinculada.codigo_referencia}).`
+      fonte_diretriz: refNorm?.fonte || "Decisão Médica",
+      codigo_referencia: refNorm?.codigo || "Manual",
+      trecho_comprobatorio: referenciaVinculada && refNorm
+        ? `Referência selecionada pelo médico: ${referenciaVinculada.nome} (${refNorm.fonte} — ${refNorm.codigo}).`
         : "Item adicionado livremente pelo médico responsável (autonomia clínica).",
       status_auditoria: "ADICIONADO_MEDICO",
       aceito: true,
@@ -186,23 +204,39 @@ export function AdicionarCondutaManualCard({
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
-      <div className="flex items-start gap-3 border-b border-slate-100 pb-4">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0B3B60] text-white">
-          <Plus className="h-5 w-5" />
+      <div
+        className={`flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between ${
+          expandido ? "border-b border-slate-100 pb-4" : ""
+        }`}
+      >
+        <div className="flex min-w-0 items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0B3B60] text-white">
+            <Plus className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-bold text-[#0B3B60] sm:text-lg">
+                Adicionar exame ou medicamento manualmente
+              </h2>
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-slate-600">
+                {totalManuais}{" "}
+                {totalManuais === 1 ? "item manual" : "itens manuais"}
+              </span>
+            </div>
+          
+          </div>
         </div>
-        <div className="min-w-0">
-          <h2 className="text-base font-bold text-[#0B3B60] sm:text-lg">
-            Adicionar exame ou medicamento manualmente
-          </h2>
-          <p className="mt-0.5 text-xs text-slate-500">
-            Busque itens da base oficial (PCDT, SIGTAP, TUSS, Rol ANS) ou
-            digite livremente com posologia. Itens manuais entram já aceitos no
-            documento do paciente.
-          </p>
-        </div>
+
+        <AcordeaoToggleButton
+          aberto={expandido}
+          onToggle={alternar}
+          controlsId={painelId}
+          tituloSecao="Adicionar exame ou medicamento manualmente"
+        />
       </div>
 
-      <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+      {expandido ? (
+        <form id={painelId} onSubmit={handleSubmit} className="mt-5 space-y-4">
         {/* Seletor de categoria (Exame vs Medicamento/Posologia) */}
         <div
           role="radiogroup"
@@ -308,29 +342,35 @@ export function AdicionarCondutaManualCard({
               >
                 {sugestoesBase.length > 0 ? (
                   <ul className="space-y-1">
-                    {sugestoesBase.map((item, idx) => (
-                      <li key={`${item.codigo_referencia}-${idx}`}>
-                        <button
-                          type="button"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => handleSelecionarSugestao(item)}
-                          className="flex min-h-[48px] w-full cursor-pointer flex-col items-start gap-1 rounded-lg px-3 py-2 text-left transition-colors hover:bg-sky-50 focus-visible:bg-sky-50 focus-visible:outline-none"
-                        >
-                          <span className="w-full break-words text-sm font-semibold text-[#0B3B60]">
-                            {item.nome}
-                          </span>
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                            <span className="inline-flex items-center gap-1 rounded bg-[#0B3B60] px-1.5 py-0.5 font-bold text-white">
-                              <BookOpen className="h-3 w-3" />
-                              {extrairSiglaFonte(item.fonte_diretriz)}
+                    {sugestoesBase.map((item, idx) => {
+                      const { fonte, codigo } = normalizarExibicaoFonte(
+                        item.fonte_diretriz,
+                        item.codigo_referencia
+                      );
+                      return (
+                        <li key={`${codigo}-${idx}`}>
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => handleSelecionarSugestao(item)}
+                            className="flex min-h-[48px] w-full cursor-pointer flex-col items-start gap-1 rounded-lg px-3 py-2 text-left transition-colors hover:bg-sky-50 focus-visible:bg-sky-50 focus-visible:outline-none"
+                          >
+                            <span className="w-full break-words text-sm font-semibold text-[#0B3B60]">
+                              {item.nome}
                             </span>
-                            <span className="max-w-full break-all rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono font-medium text-slate-700">
-                              {item.codigo_referencia}
-                            </span>
-                          </div>
-                        </button>
-                      </li>
-                    ))}
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                              <span className="inline-flex items-center gap-1 rounded bg-[#0B3B60] px-1.5 py-0.5 font-bold text-white">
+                                <BookOpen className="h-3 w-3" />
+                                {fonte}
+                              </span>
+                              <span className="max-w-full break-all rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono font-medium text-slate-700">
+                                {codigo}
+                              </span>
+                            </div>
+                          </button>
+                        </li>
+                      );
+                    })}
                   </ul>
                 ) : buscaRealizada && !buscando ? (
                   <div className="px-3 py-3 text-xs text-slate-600">
@@ -347,23 +387,28 @@ export function AdicionarCondutaManualCard({
 
             {/* Pill discreta quando uma referência da base foi vinculada */}
             {referenciaVinculada ? (
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-1.5 text-xs text-[#0B3B60]">
-                <span className="min-w-0 break-words">
-                  Referência vinculada:{" "}
-                  <strong>
-                    {extrairSiglaFonte(referenciaVinculada.fonte_diretriz)}
-                  </strong>{" "}
-                  ({referenciaVinculada.codigo_referencia}) — você pode
-                  complementar a posologia acima antes de adicionar.
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setReferenciaVinculada(null)}
-                  className="shrink-0 cursor-pointer font-semibold text-[#0284C7] hover:underline"
-                >
-                  Desvincular
-                </button>
-              </div>
+              (() => {
+                const { fonte, codigo } = normalizarExibicaoFonte(
+                  referenciaVinculada.fonte_diretriz,
+                  referenciaVinculada.codigo_referencia
+                );
+                return (
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-1.5 text-xs text-[#0B3B60]">
+                    <span className="min-w-0 break-words">
+                      Referência vinculada: <strong>{fonte}</strong> ({codigo})
+                      — você pode complementar a posologia acima antes de
+                      adicionar.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setReferenciaVinculada(null)}
+                      className="shrink-0 cursor-pointer font-semibold text-[#0284C7] hover:underline"
+                    >
+                      Desvincular
+                    </button>
+                  </div>
+                );
+              })()
             ) : null}
           </div>
 
@@ -387,6 +432,7 @@ export function AdicionarCondutaManualCard({
           </p>
         ) : null}
       </form>
+      ) : null}
     </section>
   );
 }

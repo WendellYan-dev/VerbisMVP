@@ -6,7 +6,9 @@ import {
   RefreshCw,
   X,
 } from "lucide-react";
+import { useState } from "react";
 import type { PerguntaSugerida } from "../types/consulta";
+import { AcordeaoToggleButton } from "./AcordeaoToggleButton";
 
 export interface EstadoLacunaLocal {
   realizada: boolean;
@@ -25,6 +27,9 @@ interface CopilotoLacunasCardProps {
   onFecharErro: () => void;
   mensagemConfirmacao: string | null;
   onFecharConfirmacao: () => void;
+  aberto?: boolean;
+  onAlternar?: () => void;
+  idPrefix?: string;
 }
 
 export function CopilotoLacunasCard({
@@ -39,7 +44,15 @@ export function CopilotoLacunasCard({
   onFecharErro,
   mensagemConfirmacao,
   onFecharConfirmacao,
+  aberto,
+  onAlternar,
+  idPrefix = "desktop",
 }: CopilotoLacunasCardProps) {
+  const [abertoLocal, setAbertoLocal] = useState(true);
+  const expandido = aberto !== undefined ? aberto : abertoLocal;
+  const alternar = onAlternar ?? (() => setAbertoLocal((prev) => !prev));
+  const secaoId = `${idPrefix}-secao-copiloto-lacunas`;
+  const painelId = `${idPrefix}-painel-copiloto-lacunas`;
   const totalMarcadas = perguntas.filter(
     (p) => estadosPorPergunta[p.pergunta]?.realizada
   ).length;
@@ -62,39 +75,56 @@ export function CopilotoLacunasCard({
 
   return (
     <section
-      id="secao-copiloto-lacunas"
+      id={secaoId}
       className="rounded-2xl border border-[#FDE68A] bg-white p-5 shadow-xs sm:p-6"
     >
       {/* Cabeçalho do Copiloto */}
-      <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-4">
-        <div className="flex min-w-0 items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FFFBEB] text-[#D97706] ring-1 ring-[#FDE68A]">
-            <HelpCircle className="h-5 w-5" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-base font-bold text-[#0B3B60]">
-              Copiloto de lacunas clínicas
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Agente 2 — Marque perguntas feitas e registre a resposta para
-              reavaliar condutas
-            </p>
+      <div
+        className={`flex flex-col gap-3 ${
+          expandido ? "border-b border-slate-100 pb-4" : ""
+        }`}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FFFBEB] text-[#D97706] ring-1 ring-[#FDE68A]">
+              <HelpCircle className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-bold text-[#0B3B60]">
+                  Copiloto de lacunas clínicas
+                </h2>
+                <span
+                  className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ring-1 ${
+                    totalSemResposta > 0
+                      ? "bg-[#FEF2F2] text-[#DC2626] ring-[#FECACA]"
+                      : totalRespondidas > 0
+                        ? "bg-[#ECFDF5] text-[#059669] ring-[#A7F3D0]"
+                        : "bg-[#FFFBEB] text-[#D97706] ring-[#FDE68A]"
+                  }`}
+                >
+                  {perguntas.length === 0
+                    ? "0 pendentes"
+                    : `${totalRespondidas}/${perguntas.length} respondidas`}
+                </span>
+              </div>
+            
+            </div>
           </div>
         </div>
-        {perguntas.length > 0 ? (
-          <span
-            className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ring-1 ${
-              totalSemResposta > 0
-                ? "bg-[#FEF2F2] text-[#DC2626] ring-[#FECACA]"
-                : totalRespondidas > 0
-                  ? "bg-[#ECFDF5] text-[#059669] ring-[#A7F3D0]"
-                  : "bg-[#FFFBEB] text-[#D97706] ring-[#FDE68A]"
-            }`}
-          >
-            {totalRespondidas}/{perguntas.length}
-          </span>
-        ) : null}
+
+        <div className="flex justify-end">
+          <AcordeaoToggleButton
+            aberto={expandido}
+            onToggle={alternar}
+            controlsId={painelId}
+            tituloSecao="Copiloto de lacunas clínicas"
+          />
+        </div>
       </div>
+
+      {expandido ? (
+        <div id={painelId}>
 
       {/* Banner de confirmação pós-reavaliação */}
       {mensagemConfirmacao ? (
@@ -161,8 +191,8 @@ export function CopilotoLacunasCard({
               const respostaVazia = realizada && resposta.trim().length === 0;
               const respondida = realizada && resposta.trim().length > 0;
               const isAlta = item.prioridade === "ALTA";
-              const checkId = `lacuna-realizada-${idx}`;
-              const textareaId = `lacuna-resposta-${idx}`;
+              const checkId = `${idPrefix}-lacuna-realizada-${idx}`;
+              const textareaId = `${idPrefix}-lacuna-resposta-${idx}`;
 
               return (
                 <article
@@ -310,6 +340,8 @@ export function CopilotoLacunasCard({
           </div>
         </>
       )}
+        </div>
+      ) : null}
     </section>
   );
 }

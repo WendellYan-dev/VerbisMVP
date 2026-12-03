@@ -510,9 +510,9 @@ export function ConsultaPage() {
 
       <PipelineProgressoModal visivel={processando} modo={modoProcessamento} />
 
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8 print:max-w-none print:p-0">
         {/* Cabeçalho contextual da página */}
-        <div className="mb-6 flex flex-col gap-3 sm:mb-8 sm:flex-row sm:items-end sm:justify-between">
+        <div className="no-print mb-6 flex flex-col gap-3 sm:mb-8 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 className="text-2xl font-extrabold tracking-tight text-[#0B3B60] sm:text-3xl">
               {consultaAtual
@@ -945,9 +945,9 @@ export function ConsultaPage() {
                             ))}
                           </div>
 
-                          {/* Botões de controle: empilhados no mobile, horizontais em sm+ */}
-                          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-                            <div className="flex flex-col gap-2.5 sm:flex-row">
+                          {/* Botões de controle: empilhados no mobile, flex-wrap em sm+ */}
+                          <div className="flex flex-col flex-wrap gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="flex flex-col flex-wrap gap-2.5 sm:flex-row">
                               {estadoGravacao === "gravando" ? (
                                 <button
                                   type="button"
@@ -1047,8 +1047,8 @@ export function ConsultaPage() {
                       </div>
 
                       {arquivoUpload ? (
-                        <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between">
-                          <div className="flex min-w-0 items-center gap-3">
+                        <div className="flex flex-col flex-wrap gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+                          <div className="flex min-w-0 flex-1 items-center gap-3">
                             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#0B3B60] text-white">
                               <FileAudio className="h-5 w-5" />
                             </div>
@@ -1067,23 +1067,23 @@ export function ConsultaPage() {
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2">
+                          <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
                             <button
                               type="button"
                               onClick={() => setArquivoUpload(null)}
-                              className="inline-flex min-h-[48px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                              className="inline-flex min-h-[48px] max-w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-100"
                             >
-                              <Trash2 className="h-4 w-4 text-[#DC2626]" />
+                              <Trash2 className="h-4 w-4 shrink-0 text-[#DC2626]" />
                               Remover
                             </button>
                             <button
                               type="button"
                               onClick={handleProcessarUpload}
                               disabled={!podeIniciarAtendimento || processando}
-                              className="inline-flex min-h-[48px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0B3B60] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#082C49] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 sm:flex-none"
+                              className="inline-flex min-h-[48px] max-w-full flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0B3B60] px-5 text-center text-sm font-semibold whitespace-normal text-white transition-colors hover:bg-[#082C49] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 sm:flex-none"
                             >
-                              Processar arquivo de áudio
-                              <ArrowRight className="h-4 w-4" />
+                              <span>Processar arquivo de áudio</span>
+                              <ArrowRight className="h-4 w-4 shrink-0" />
                             </button>
                           </div>
                         </div>

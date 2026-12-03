@@ -43,7 +43,7 @@ export function HeaderVerbis({ onNovaConsulta }: HeaderVerbisProps) {
   };
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
+    <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-2.5 sm:px-6 lg:px-8">
         <button
           type="button"
@@ -81,12 +81,12 @@ export function HeaderVerbis({ onNovaConsulta }: HeaderVerbisProps) {
             {apiStatus === "online" ? (
               <>
                 <Wifi className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden md:inline">API Online</span>
+                <span className="hidden md:inline">Online</span>
               </>
             ) : apiStatus === "offline" ? (
               <>
                 <WifiOff className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden md:inline">API Offline</span>
+                <span className="hidden md:inline">Offline</span>
               </>
             ) : (
               <>

@@ -41,6 +41,93 @@ class SintomaItem(BaseModel):
     intensidade: str
 
 
+class FichaAnamneseComplementar(BaseModel):
+    # Dados gerais
+    idade: Optional[str] = None
+    sexo: Optional[str] = None
+    data_nascimento: Optional[str] = None
+    etnia: Optional[str] = None
+    estado_civil: Optional[str] = None
+    filhos: Optional[bool] = None
+    filhos_quantidade_idades: Optional[str] = None
+    endereco: Optional[str] = None
+    telefone: Optional[str] = None
+    email: Optional[str] = None
+    profissao: Optional[str] = None
+    indicacao: Optional[str] = None
+    cidade_uf: Optional[str] = None
+
+    # Sinais vitais
+    pa: Optional[str] = None
+    fc: Optional[str] = None
+    temperatura: Optional[str] = None
+    peso: Optional[str] = None
+    altura: Optional[str] = None
+    imc: Optional[str] = None
+
+    # Avaliação clínica (True = Sim, False = Não explicitamente negado, None = Não citado)
+    diabetes: Optional[bool] = None
+    hipertensao_arterial: Optional[bool] = None
+    tabagismo: Optional[bool] = None
+    varizes: Optional[bool] = None
+    epilepsia: Optional[bool] = None
+    hipotensao_arterial: Optional[bool] = None
+    proteses_dentarias: Optional[bool] = None
+    lesoes: Optional[bool] = None
+    cirurgias: Optional[bool] = None
+    cirurgias_descricao: Optional[str] = None
+    cirurgias_data: Optional[str] = None
+    tratamentos_esteticos_anteriores: Optional[bool] = None
+    exercicios_fisicos: Optional[bool] = None
+    exercicios_frequencia: Optional[str] = None
+    ingere_liquido_frequencia: Optional[bool] = None
+    alimentacao_balanceada: Optional[bool] = None
+    ingere_alcool: Optional[bool] = None
+    ingere_alcool_tipo: Optional[str] = None
+    ingere_chas: Optional[bool] = None
+    ingere_chas_tipo: Optional[str] = None
+    antecedentes_alergicos: Optional[bool] = None
+    antecedentes_oncologicos: Optional[bool] = None
+    gestante: Optional[bool] = None
+    tratamento_medico_atual: Optional[bool] = None
+    usa_ou_usou_acido: Optional[bool] = None
+    cuidados_diarios: Optional[bool] = None
+    usa_anticoncepcional: Optional[bool] = None
+    ciclo_menstrual_regular: Optional[bool] = None
+    equimose: Optional[bool] = None
+    presenca_metais: Optional[bool] = None
+    problema_ortopedico: Optional[bool] = None
+    portador_marcapasso: Optional[bool] = None
+    muito_tempo_sentado: Optional[bool] = None
+    sensibilidade_dor: Optional[bool] = None
+
+    # Distúrbios (True somente se citado)
+    digestao: Optional[bool] = None
+    caibras: Optional[bool] = None
+    convulsoes: Optional[bool] = None
+    fibromialgia: Optional[bool] = None
+    ansiedade: Optional[bool] = None
+    depressao: Optional[bool] = None
+    respiratorio: Optional[bool] = None
+    ciclo_menstrual: Optional[bool] = None
+    outros_disturbios: Optional[str] = None
+
+    # Avaliação postural (True somente se citado)
+    cifose: Optional[bool] = None
+    lordose: Optional[bool] = None
+    escoliose: Optional[bool] = None
+    joelho_valgo: Optional[bool] = None
+    joelho_varo: Optional[bool] = None
+    pe_cavo: Optional[bool] = None
+    pe_plano: Optional[bool] = None
+    pe_normal: Optional[bool] = None
+    observacoes_posturais: Optional[str] = None
+
+    # Campos finais da ficha
+    observacoes_gerais: Optional[str] = None
+    objetivo_principal: Optional[str] = None
+
+
 class AnamneseEstruturada(BaseModel):
     queixa_principal: str
     hda: str
@@ -49,6 +136,7 @@ class AnamneseEstruturada(BaseModel):
     medicamentos_em_uso: str
     alergias: list[str]
     habitos: str
+    ficha_complementar: Optional[FichaAnamneseComplementar] = None
 
 
 class PerguntaSugerida(BaseModel):
@@ -184,6 +272,13 @@ class DocumentoPacientePublicoResponse(BaseModel):
     uuid: str
     status: Literal["APROVADA"]
     paciente_nome: str
+    paciente_cpf: Optional[str] = None
     criado_em: datetime
     expira_em: datetime
+    anamnese: Optional[AnamneseEstruturada] = None
     documento_paciente: DocumentoPaciente
+
+    @field_validator("paciente_cpf", mode="before")
+    @classmethod
+    def _normalizar_cpf_publico(cls, valor: Optional[str]) -> Optional[str]:
+        return validar_e_normalizar_cpf(valor)

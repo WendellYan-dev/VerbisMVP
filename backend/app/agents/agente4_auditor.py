@@ -12,6 +12,7 @@ from app.schemas import (
     SugestaoClinica,
 )
 from app.services.llm_service import gerar_estruturado
+from app.services.rag_service import normalizar_metadados_clinicos
 
 logger = logging.getLogger(__name__)
 
@@ -236,11 +237,20 @@ def _normalizar_evidencias(
         if not any((fonte, arquivo, referencia, conteudo)):
             continue
 
+        fonte_norm, ref_norm = normalizar_metadados_clinicos(
+            fonte=fonte,
+            arquivo=arquivo,
+            referencia=referencia,
+            conteudo=conteudo,
+        )
+
         normalizadas.append(
             {
                 "fonte": fonte,
+                "fonte_norm": fonte_norm,
                 "arquivo": arquivo,
                 "referencia": referencia,
+                "referencia_norm": ref_norm,
                 "conteudo": conteudo,
             }
         )
@@ -266,7 +276,10 @@ def _verificar_conflito_alergia(
 
     for alergia_bruta in alergias:
         alergia_limpa = (alergia_bruta or "").strip()
-        alergia_norm = _normalizar_alfanumerico(alergia_limpa)
+        # Extrai a substância principal antes de eventuais parênteses de reação
+        # (ex.: "Dipirona (placas avermelhadas e coceira)" -> "Dipirona")
+        substancia_principal = alergia_limpa.split("(", 1)[0].strip() or alergia_limpa
+        alergia_norm = _normalizar_alfanumerico(substancia_principal)
         if not alergia_norm or alergia_norm in VALORES_PLACEHOLDER:
             continue
 
@@ -336,7 +349,14 @@ def _sugestao_possui_lastro_rag(
 
     for ev in evidencias:
         texto_bruto_doc = " ".join(
-            [ev["fonte"], ev["arquivo"], ev["referencia"], ev["conteudo"]]
+            [
+                ev["fonte"],
+                ev.get("fonte_norm", ""),
+                ev["arquivo"],
+                ev["referencia"],
+                ev.get("referencia_norm", ""),
+                ev["conteudo"],
+            ]
         )
         texto_doc_norm = _normalizar_alfanumerico(texto_bruto_doc)
         texto_doc_compacto = _normalizar_codigo(texto_bruto_doc)
@@ -478,14 +498,19 @@ def auditar_sugestoes(
 
     aprovadas_finais: list[SugestaoClinica] = []
     for idx, sug in enumerate(pre_aprovadas, start=1):
+        fonte_norm, codigo_norm = normalizar_metadados_clinicos(
+            fonte=sug.fonte_diretriz,
+            referencia=sug.codigo_referencia,
+            conteudo=sug.trecho_comprobatorio,
+        )
         aprovadas_finais.append(
             SugestaoClinica(
                 id=f"sug-{idx}",
                 tipo=sug.tipo,
                 nome=sug.nome,
                 justificativa=sug.justificativa,
-                fonte_diretriz=sug.fonte_diretriz,
-                codigo_referencia=sug.codigo_referencia,
+                fonte_diretriz=fonte_norm,
+                codigo_referencia=codigo_norm,
                 trecho_comprobatorio=sug.trecho_comprobatorio,
                 status_auditoria="VERIFICADO",
                 aceito=sug.aceito,

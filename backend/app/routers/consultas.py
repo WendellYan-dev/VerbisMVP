@@ -1,5 +1,6 @@
 import math
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
@@ -461,8 +462,14 @@ def obter_documento_paciente(
         uuid=consulta.uuid,
         status="APROVADA",
         paciente_nome=consulta.paciente_nome,
+        paciente_cpf=consulta.paciente_cpf,
         criado_em=criado_em,
         expira_em=expira_em_final,
+        anamnese=(
+            AnamneseEstruturada.model_validate(consulta.anamnese_json)
+            if isinstance(consulta.anamnese_json, dict)
+            else None
+        ),
         documento_paciente=DocumentoPaciente.model_validate(
             consulta.documento_paciente_json
         ),
@@ -562,5 +569,6 @@ async def reavaliar_lacunas(
 def sugerir_itens_rag(
     q: str = Query(default=""),
     limite: int = Query(default=6, ge=1, le=20),
+    tipo: Literal["EXAME", "MEDICAMENTO"] | None = Query(default=None),
 ) -> list[ItemSugeridoAutocomplete]:
-    return sugerir_itens_autocomplete(termo=q, limite=limite)
+    return sugerir_itens_autocomplete(termo=q, limite=limite, tipo=tipo)

@@ -5,19 +5,33 @@ from pydantic import BaseModel
 
 from app.schemas import AnamneseEstruturada, SugestaoClinica
 from app.services.llm_service import gerar_estruturado
+from app.services.rag_service import normalizar_metadados_clinicos
 
 SYSTEM_INSTRUCTION_AGENTE3 = (
     "Você é um assistente clínico brasileiro estritamente baseado em evidências documentais. "
     "Analise a anamnese estruturada do paciente e os trechos oficiais fornecidos em evidencias_rag "
-    "(PCDT, SIGTAP, TUSS, Rol ANS, NICE). "
+    "(PCDT, SIGTAP, TUSS, ROI, NICE). "
     "Sempre que houver respaldo nos trechos recuperados, proponha de forma equilibrada TANTO "
     "exames diagnósticos complementares (tipo='EXAME') QUANTO condutas terapêuticas/medicamentosas "
     "(tipo='MEDICAMENTO') e orientações clínicas (tipo='ORIENTACAO') citados nas evidências e "
     "pertinentes ao quadro clínico do paciente. "
     "REGRA ABSOLUTA DE LASTRO DOCUMENTAL: você SÓ PODE sugerir itens explicitamente fundamentados "
-    "nos trechos fornecidos em evidencias_rag. Preencha obrigatoriamente fonte_diretriz, "
-    "codigo_referencia (copiando o código TUSS/SIGTAP/CID-10 ou a referência exata do registro) "
+    "nos trechos fornecidos em evidencias_rag. Preencha obrigatoriamente fonte_diretriz usando "
+    "EXCLUSIVAMENTE a sigla oficial ('PCDT', 'SIGTAP', 'TUSS', 'ROI' ou 'NICE', nunca nomes de "
+    "arquivos .xlsx/.pdf/.csv), codigo_referencia com o código médico oficial da evidência "
+    "(TUSS, SIGTAP, CID-10, DUT ou RN 465/2021 — nunca número de linha ou página de planilha) "
     "e trecho_comprobatorio (copiando fielmente o trecho literal do campo conteudo da evidência). "
+    "DETALHAMENTO CLÍNICO OBRIGATÓRIO DE justificativa E POSOLOGIA LASTREADA: "
+    "1) Redija justificativa clínica completa e estruturada (2 a 4 frases) correlacionando "
+    "explicitamente os achados do paciente (queixa principal, tempo de evolução, comorbidades, "
+    "fatores de risco e alergias declaradas) com a diretriz ou procedimento recuperado em evidencias_rag. "
+    "2) Para sugestões do tipo 'MEDICAMENTO' ou 'ORIENTACAO', inclua posologia, dose, via de "
+    "administração, duração do tratamento ou protocolo de execução SEMPRE que essas informações "
+    "constarem nos trechos recuperados de evidencias_rag. "
+    "3) Se o trecho recuperado citar apenas o fármaco ou procedimento sem detalhar posologia "
+    "numérica, explicite a indicação clínica documentada no trecho e registre literalmente: "
+    "'Posologia e esquema terapêutico a serem definidos pelo médico conforme protocolo clínico' — "
+    "NUNCA invente miligramagens, intervalos ou doses ausentes da base. "
     "É terminantemente proibido inventar códigos SIGTAP/TUSS, diretrizes ou medicamentos fora do "
     "contexto enviado. Se nenhuma evidência fornecida for aplicável ao quadro, retorne sugestoes: []. "
     "Preencha id sequencialmente ('sug-1', 'sug-2', ...), status_auditoria='VERIFICADO' e aceito=true."
@@ -45,11 +59,18 @@ def _normalizar_evidencias_rag(
         if not any((fonte, arquivo, referencia, conteudo)):
             continue
 
+        fonte_norm, ref_norm = normalizar_metadados_clinicos(
+            fonte=fonte,
+            arquivo=arquivo,
+            referencia=referencia,
+            conteudo=conteudo,
+        )
+
         normalizadas.append(
             {
-                "fonte": fonte,
+                "fonte": fonte_norm,
                 "arquivo": arquivo,
-                "referencia": referencia,
+                "referencia": ref_norm,
                 "conteudo": conteudo,
             }
         )
@@ -86,14 +107,19 @@ def sugerir_condutas(
         nome = sug.nome.strip()
         if not nome:
             continue
+        fonte_norm, codigo_norm = normalizar_metadados_clinicos(
+            fonte=sug.fonte_diretriz,
+            referencia=sug.codigo_referencia,
+            conteudo=sug.trecho_comprobatorio,
+        )
         sugestoes_limpas.append(
             SugestaoClinica(
                 id=sug.id.strip() or f"sug-{idx}",
                 tipo=sug.tipo,
                 nome=nome,
                 justificativa=sug.justificativa.strip(),
-                fonte_diretriz=sug.fonte_diretriz.strip(),
-                codigo_referencia=sug.codigo_referencia.strip(),
+                fonte_diretriz=fonte_norm,
+                codigo_referencia=codigo_norm,
                 trecho_comprobatorio=sug.trecho_comprobatorio.strip(),
                 status_auditoria="VERIFICADO",
                 aceito=sug.aceito,

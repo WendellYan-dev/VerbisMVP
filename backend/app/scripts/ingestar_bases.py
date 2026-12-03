@@ -10,11 +10,13 @@ from typing import Any
 
 from pypdf import PdfReader
 
+from app.services.rag_service import normalizar_metadados_clinicos
+
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 DEFAULT_RAW_DIR = DATA_DIR / "raw"
 DEFAULT_DB_PATH = DATA_DIR / "indice_clinico.db"
 
-FONTES_PADRAO = ("PCDT", "SIGTAP", "TUSS", "ROI_ANS", "NICE")
+FONTES_PADRAO = ("PCDT", "SIGTAP", "TUSS", "ROI", "NICE")
 EXTENSOES_SUPORTADAS = {".pdf", ".csv", ".json", ".txt", ".md", ".xlsx"}
 PADRAO_CODIGO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.\-_/]{1,39}$")
 
@@ -366,20 +368,31 @@ def ingestar_diretorio(raw_dir: Path, db_path: Path) -> dict[str, Any]:
                 if arquivo_path.suffix.lower() not in EXTENSOES_SUPORTADAS:
                     continue
 
-                fonte = (
+                fonte_bruta = (
                     rel_path.parts[0].upper()
                     if len(rel_path.parts) > 1
                     else "GERAL"
                 )
-                if fonte not in por_fonte:
-                    por_fonte[fonte] = {"arquivos": 0, "chunks": 0}
+                fonte_norm_arquivo, _ = normalizar_metadados_clinicos(
+                    fonte=fonte_bruta,
+                    arquivo=arquivo_path.name,
+                )
+                if fonte_norm_arquivo not in por_fonte:
+                    por_fonte[fonte_norm_arquivo] = {"arquivos": 0, "chunks": 0}
 
                 registros = _extrair_registros_arquivo(arquivo_path)
                 if registros:
-                    linhas_para_inserir = [
-                        (fonte, arquivo_path.name, referencia, conteudo)
-                        for referencia, conteudo in registros
-                    ]
+                    linhas_para_inserir: list[tuple[str, str, str, str]] = []
+                    for referencia_bruta, conteudo in registros:
+                        fonte_norm, ref_norm = normalizar_metadados_clinicos(
+                            fonte=fonte_bruta,
+                            arquivo=arquivo_path.name,
+                            referencia=referencia_bruta,
+                            conteudo=conteudo,
+                        )
+                        linhas_para_inserir.append(
+                            (fonte_norm, arquivo_path.name, ref_norm, conteudo)
+                        )
                     cursor.executemany(
                         """
                         INSERT INTO documentos_fts (fonte, arquivo, referencia, conteudo)
@@ -391,8 +404,8 @@ def ingestar_diretorio(raw_dir: Path, db_path: Path) -> dict[str, Any]:
                 arquivos_processados += 1
                 qtd_chunks = len(registros)
                 chunks_indexados += qtd_chunks
-                por_fonte[fonte]["arquivos"] += 1
-                por_fonte[fonte]["chunks"] += qtd_chunks
+                por_fonte[fonte_norm_arquivo]["arquivos"] += 1
+                por_fonte[fonte_norm_arquivo]["chunks"] += qtd_chunks
 
         conn.commit()
     finally:

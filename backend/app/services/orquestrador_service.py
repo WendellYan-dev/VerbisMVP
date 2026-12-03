@@ -111,40 +111,159 @@ def _extrair_termos_busca_rag(anamnese: AnamneseEstruturada) -> list[str]:
     return termos
 
 
+def _valor_clinico_informado(valor: str | None) -> str | None:
+    if not valor:
+        return None
+    limpo = valor.strip()
+    if not limpo or limpo.lower() == NAO_INFORMADO.lower():
+        return None
+    return limpo
+
+
+def _garantir_ponto_final(texto: str) -> str:
+    limpo = texto.strip()
+    if not limpo:
+        return ""
+    if limpo.endswith((".", "!", "?")):
+        return limpo
+    return f"{limpo}."
+
+
 def _montar_documento_paciente_rascunho(
     anamnese: AnamneseEstruturada,
     sugestoes_aprovadas: list[SugestaoClinica],
 ) -> DocumentoPaciente:
     partes_resumo: list[str] = []
-    if anamnese.queixa_principal and anamnese.queixa_principal != NAO_INFORMADO:
-        queixa = anamnese.queixa_principal.strip().rstrip(".")
-        partes_resumo.append(f"Motivo do atendimento: {queixa}.")
-    if anamnese.hda and anamnese.hda != NAO_INFORMADO:
-        hda = anamnese.hda.strip()
-        if not hda.endswith((".", "!", "?")):
-            hda += "."
-        partes_resumo.append(hda)
-    if anamnese.alergias:
-        alergias_txt = ", ".join(anamnese.alergias)
-        partes_resumo.append(f"Alergias registradas: {alergias_txt}.")
+
+    queixa = _valor_clinico_informado(anamnese.queixa_principal)
+    if queixa:
+        partes_resumo.append(
+            f"Motivo do atendimento: {_garantir_ponto_final(queixa)}"
+        )
+
+    hda = _valor_clinico_informado(anamnese.hda)
+    if hda:
+        partes_resumo.append(
+            f"Evolução relatada na consulta: {_garantir_ponto_final(hda)}"
+        )
+
+    if anamnese.sintomas:
+        itens_sintomas: list[str] = []
+        for s in anamnese.sintomas:
+            nome_s = _valor_clinico_informado(s.nome)
+            if not nome_s:
+                continue
+            detalhes = [
+                d
+                for d in (
+                    _valor_clinico_informado(s.duracao),
+                    _valor_clinico_informado(s.intensidade),
+                )
+                if d and d.lower() not in {"não informada", "nao informada"}
+            ]
+            if detalhes:
+                itens_sintomas.append(f"{nome_s} ({', '.join(detalhes)})")
+            else:
+                itens_sintomas.append(nome_s)
+        if itens_sintomas:
+            partes_resumo.append(
+                f"Sintomas avaliados: {', '.join(itens_sintomas)}."
+            )
+
+    antecedentes = _valor_clinico_informado(anamnese.antecedentes)
+    if antecedentes:
+        partes_resumo.append(
+            f"Histórico de saúde informado: {_garantir_ponto_final(antecedentes)}"
+        )
+
+    medicamentos = _valor_clinico_informado(anamnese.medicamentos_em_uso)
+    if medicamentos:
+        partes_resumo.append(
+            f"Medicações em uso contínuo relatadas: {_garantir_ponto_final(medicamentos)}"
+        )
+
+    habitos = _valor_clinico_informado(anamnese.habitos)
+    if habitos:
+        partes_resumo.append(
+            f"Hábitos de vida informados: {_garantir_ponto_final(habitos)}"
+        )
+
+    alergias_limpas = [a.strip() for a in anamnese.alergias if a and a.strip()]
+    if alergias_limpas:
+        alergias_txt = "; ".join(alergias_limpas)
+        partes_resumo.append(
+            f"Atenção — alergias registradas: {_garantir_ponto_final(alergias_txt)}"
+        )
+    else:
+        partes_resumo.append(
+            "Alergias registradas: nenhuma alergia medicamentosa ou alimentar foi relatada nesta consulta."
+        )
 
     resumo_clinico = (
-        " ".join(partes_resumo).strip()
+        "\n".join(partes_resumo).strip()
         or "Atendimento ambulatorial registrado para revisão médica."
     )
 
-    orientacoes_lista = [
-        f"{sug.nome}: {sug.justificativa}" if sug.justificativa else sug.nome
+    blocos_orientacoes: list[str] = []
+
+    orientacoes_aceitas = [
+        f"- {sug.nome}: {_garantir_ponto_final(sug.justificativa)}"
+        if sug.justificativa
+        else f"- {_garantir_ponto_final(sug.nome)}"
         for sug in sugestoes_aprovadas
         if sug.tipo == "ORIENTACAO" and sug.aceito
     ]
-    if orientacoes_lista:
-        orientacoes_paciente = " ".join(orientacoes_lista)
-    else:
-        orientacoes_paciente = (
-            "Siga as orientações médicas definidas em consulta, realize os exames "
-            "solicitados e procure atendimento imediato em caso de piora dos sintomas."
+    if orientacoes_aceitas:
+        blocos_orientacoes.append(
+            "Condutas e orientações específicas:\n" + "\n".join(orientacoes_aceitas)
         )
+
+    cuidados_gerais: list[str] = [
+        "Realize os exames solicitados e siga rigorosamente as orientações e medicações que forem aprovadas pelo médico nesta consulta.",
+        "Não inicie, suspenda ou altere doses de medicamentos por conta própria sem orientação médica.",
+    ]
+
+    contexto_clinico = " ".join(
+        filter(None, [queixa, hda, antecedentes, habitos])
+    ).lower()
+    if any(
+        termo in contexto_clinico
+        for termo in ("peito", "torácic", "toracic", "falta de ar", "dispneia")
+    ):
+        cuidados_gerais.append(
+            "Mantenha repouso relativo e evite esforços físicos intensos até a conclusão da avaliação médica e dos exames."
+        )
+    if any(termo in contexto_clinico for termo in ("febre", "dengue", "calafrio")):
+        cuidados_gerais.append(
+            "Reforce a hidratação oral ao longo do dia e acompanhe a evolução da temperatura corporal."
+        )
+    if any(
+        termo in contexto_clinico
+        for termo in ("hipertens", "pressão alta", "pressao alta")
+    ):
+        cuidados_gerais.append(
+            "Acompanhe sua pressão arterial conforme orientado e mantenha o uso regular dos medicamentos prescritos."
+        )
+    if alergias_limpas:
+        cuidados_gerais.append(
+            f"Evite rigorosamente o uso de substâncias às quais há alergia registrada ({', '.join(alergias_limpas)}) e sempre informe essa alergia em futuros atendimentos."
+        )
+
+    blocos_orientacoes.append(
+        "Cuidados gerais e seguimento:\n"
+        + "\n".join(f"- {item}" for item in cuidados_gerais)
+    )
+
+    sinais_alerta = (
+        "Sinais de alerta — procure atendimento médico imediato (pronto-socorro) se apresentar:\n"
+        "- Piora súbita ou intensa da dor, especialmente dor ou aperto no peito que irradie para braços, costas, pescoço ou mandíbula;\n"
+        "- Falta de ar intensa, chiado importante ou dificuldade para respirar;\n"
+        "- Febre alta ou persistente que não melhora, suor frio intenso, tontura, confusão mental ou desmaio;\n"
+        "- Sinais de reação alérgica, como placas avermelhadas pelo corpo, coceira intensa ou inchaço nos lábios, olhos ou garganta."
+    )
+    blocos_orientacoes.append(sinais_alerta)
+
+    orientacoes_paciente = "\n\n".join(blocos_orientacoes)
 
     # Princípio "A IA sugere, quem decide é o médico":
     # exames e prescrições ficam vazios até aprovação explícita do médico.
